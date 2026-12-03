@@ -17,16 +17,15 @@ var errTestNoEngine = errors.New("no container engine found (install podman or d
 // guard, and it is the one retention test in this package whose failure mode DESTROYS an artifact
 // rather than mis-answering a query.
 //
-// The fixture is the shape the operator measured live on 2026-10-03: a box group spanning the
-// schema-versioning-removal cutover, i.e. an OLDER image that still carries a parseable
-// `ai.opencharly.version` label (202 of 238 local images did) next to a NEWER image built after
-// the cutover that carries none. The pre-fix comparator's second rule was "a labelled row sorts
-// before an unlabelled one, whatever the build times are", so it ranked the OLDER image first and
-// the NEWEST image last — making the newest image the removal candidate under keep_images while
-// the oldest survived. That is silent data loss: the newest build is the one a user is running.
+// The fixture is a box group holding an OLDER image that carries a parseable
+// `ai.opencharly.version` label next to a NEWER image that carries none. A comparator whose rule
+// is "a labelled row sorts before an unlabelled one, whatever the build times are" ranks the OLDER
+// image first and the NEWEST image last — making the newest image the removal candidate under
+// retention.image while the oldest survives. That is silent data loss: the newest build is the
+// one a user is running.
 //
 // Two assertions, and the second is the operator-visible consequence, so neither can pass
-// vacuously: the order, and what keep_images: 1 actually keeps.
+// vacuously: the order, and what retention.image: 1 actually keeps.
 func TestCharlyImageTags_DeadLabelCannotInvertRecency(t *testing.T) {
 	origList, origCtr, origFloor := kit.ListLocalImages, listContainerImageRefs, liveBuildFloor
 	defer func() { kit.ListLocalImages, listContainerImageRefs, liveBuildFloor = origList, origCtr, origFloor }()
@@ -58,23 +57,23 @@ func TestCharlyImageTags_DeadLabelCannotInvertRecency(t *testing.T) {
 		t.Fatalf("the group's FIRST row is %q, want the NEWEST build %q.\n"+
 			"A labelled-but-older row must never outrank a newer unlabelled one: with the dead\n"+
 			"ai.opencharly.version label as an ordering key the comparator inverts recency, so\n"+
-			"keep_images would delete the newest image and keep the oldest (plugin-clean#10).",
+			"retention.image would delete the newest image and keep the oldest.",
 			got[0].Ref, newRef)
 	}
 
-	// The consequence: keep_images: 1 keeps the newest build, and reclaims the old tag.
+	// The consequence: retention.image: 1 keeps the newest build, and reclaims the old tag.
 	removed, err := pruneImagesByRetention("podman", 1, true)
 	if err != nil {
 		t.Fatalf("pruneImagesByRetention: %v", err)
 	}
 	for _, r := range removed {
 		if r == newRef {
-			t.Fatalf("keep_images: 1 selected the NEWEST image %q for removal (removed: %v) — "+
+			t.Fatalf("retention.image: 1 selected the NEWEST image %q for removal (removed: %v) — "+
 				"the inversion is back", newRef, removed)
 		}
 	}
 	if !containsStr(removed, oldRef) {
-		t.Errorf("keep_images: 1 removed %v, want it to reclaim the surplus OLD tag %q", removed, oldRef)
+		t.Errorf("retention.image: 1 removed %v, want it to reclaim the surplus OLD tag %q", removed, oldRef)
 	}
 }
 

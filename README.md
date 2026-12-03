@@ -7,7 +7,7 @@ engine as `verb:retention`.
 The plugin owns the flag grammar, the category orchestration, the report output,
 AND the retention engine itself (`retention.go`). Peer plugins
 (`candy/plugin-box`'s post-build prune / `box list tags`, `candy/plugin-check`'s
-post-run prune) reach the engine over `verb:retention`.
+post-run prune, `candy/plugin-vm`'s post-build prune) reach the engine over `verb:retention`.
 
 ## What it provides
 
@@ -19,8 +19,8 @@ post-run prune) reach the engine over `verb:retention`.
 ## The command
 
 - **default** — the charly-labeled dangling-image sweep.
-- **`--images`** — prune images by the retention policy (`keep_images`).
-- **`--check`** — prune `.check` runs (`keep_check_runs`).
+- **`--images`** — prune images by the retention policy (`retention.image`).
+- **`--check`** — prune `.check` runs (`retention.check_run`).
 - **`--cache`** — the CAS `ArtifactStore` GC, and the disposition of the two RETIRED store roots
   (`.local/share/charly/images` and `<cache>/images`). The legacy **data-root** image store is
   **ingested** into `<cache>/registry` — every entry, verified, before the source tree is removed —
@@ -78,17 +78,15 @@ systemd session to enumerate scopes in, and `--build-cache` declines
 
 ## Image-tag ordering
 
-`keep_images: N` budgets two ordinals — the newest N distinct IMAGES (a distinct
+`retention.image: N` budgets two ordinals — the newest N distinct IMAGES (a distinct
 image being a distinct content identity: the image-config digest the engine
 reports as the image ID) and at most N tags of each. Ordering is by CREATION
 TIME, the only recency key total over the tags charly mints (a `--tag` build
 replaces the CalVer tag, so a bed build's `check-<bed>-<calver>` parses as no
 CalVer at all), with the build-tag CalVer as the tiebreak. The
-`ai.opencharly.version` label is **not** an ordering key: the schema-versioning
-removal stopped emitting it, and ordering by it made a pre-cutover (labelled)
-image outrank a newer unlabelled one — an inversion that could delete the newest
-image (`opencharly/plugin-clean#10`). Nothing charly writes populates that label
-today.
+`ai.opencharly.version` label is **not** an ordering key: charly writes no such
+label, and ordering by it would let an older labelled image outrank a newer
+unlabelled one — an inversion that can delete the newest image.
 
 ## How to use it
 

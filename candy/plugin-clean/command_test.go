@@ -243,7 +243,7 @@ func TestPrintRetentionResult_SkipIsExplicit(t *testing.T) {
 		var buf bytes.Buffer
 		out := retentionOutcome{
 			Reply: spec.RetentionReply{
-				KeepImages:  3,
+				Retention:   &spec.Retention{Image: new(3)},
 				DanglingIDs: []string{"sha256:bbbb"},
 				StagingDirs: []string{"/var/tmp/buildah-x"},
 			},
@@ -253,8 +253,8 @@ func TestPrintRetentionResult_SkipIsExplicit(t *testing.T) {
 		if err := printRetentionResult(&buf, "removed", cleanPlan{images: true}, out); err != nil {
 			t.Fatalf("print: %v", err)
 		}
-		want := "images: removed 0 tag(s) (keep_images=3)\n" + wantDanglingSkip + wantStagingSkip +
-			"build: removed 0 staging dir(s) under .build/_candy (keep_images=3)\n"
+		want := "images: removed 0 tag(s) (retention.image=3)\n" + wantDanglingSkip + wantStagingSkip +
+			"build: removed 0 staging dir(s) under .build/_candy (retention.image=3)\n"
 		if got := buf.String(); got != want {
 			t.Errorf("--images skip output\n got: %q\nwant: %q", got, want)
 		}
@@ -263,7 +263,7 @@ func TestPrintRetentionResult_SkipIsExplicit(t *testing.T) {
 	t.Run("no live build: counts, never a skip line", func(t *testing.T) {
 		var buf bytes.Buffer
 		out := retentionOutcome{Reply: spec.RetentionReply{
-			KeepImages:  3,
+			Retention:   &spec.Retention{Image: new(3)},
 			DanglingIDs: []string{"sha256:bbbb"},
 			StagingDirs: []string{"/var/tmp/buildah-x"},
 			DeepIDs:     []string{"sha256:aaaa", "sha256:cccc"},
@@ -277,7 +277,7 @@ func TestPrintRetentionResult_SkipIsExplicit(t *testing.T) {
 			t.Errorf("the engine reported no skip, yet the output claims one:\n%s", got)
 		}
 		for _, want := range []string{
-			"images: removed 0 tag(s) (keep_images=3)\n",
+			"images: removed 0 tag(s) (retention.image=3)\n",
 			"dangling: removed 1 untagged charly image(s)\n  sha256:bbbb\n",
 			"staging: removed 1 dead buildah staging dir(s)\n  /var/tmp/buildah-x\n",
 			"deep: removed 2 untagged image(s) store-wide (up to ",
@@ -293,14 +293,14 @@ func TestPrintRetentionResult_SkipIsExplicit(t *testing.T) {
 	// sweep" and "the sweep declined". It is now printed unconditionally, like `dangling`.
 	t.Run("empty staging is still reported", func(t *testing.T) {
 		var buf bytes.Buffer
-		out := retentionOutcome{Reply: spec.RetentionReply{KeepImages: 3}}
+		out := retentionOutcome{Reply: spec.RetentionReply{Retention: &spec.Retention{Image: new(3)}}}
 		if err := printRetentionResult(&buf, "removed", cleanPlan{images: true}, out); err != nil {
 			t.Fatalf("print: %v", err)
 		}
-		want := "images: removed 0 tag(s) (keep_images=3)\n" +
+		want := "images: removed 0 tag(s) (retention.image=3)\n" +
 			"dangling: removed 0 untagged charly image(s)\n" +
 			"staging: removed 0 dead buildah staging dir(s)\n" +
-			"build: removed 0 staging dir(s) under .build/_candy (keep_images=3)\n"
+			"build: removed 0 staging dir(s) under .build/_candy (retention.image=3)\n"
 		if got := buf.String(); got != want {
 			t.Errorf("output\n got: %q\nwant: %q", got, want)
 		}

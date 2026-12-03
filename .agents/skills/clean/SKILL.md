@@ -1,7 +1,7 @@
 ---
 name: clean
 description: |-
-  Prune reusable build artifacts to defaults: retention (images, check runs) and sweep one-time build-candy leftovers — `charly clean`, keep_images/keep_check_runs, image-tag pruning, .check run cleanup.
+  Prune reusable build artifacts to the local document's retention (images, check runs) and sweep one-time build-candy leftovers — `charly clean`, section.operations.retention, image-tag pruning, .check run cleanup.
 ---
 
 # charly clean -- Build-artifact retention + cleanup
@@ -13,25 +13,30 @@ description: |-
 the on-demand counterpart to the auto-pruning that runs after `charly box build`
 and `charly check run`.
 
-`charly clean` is a **compiled-in COMMAND-class plugin** (`candy/plugin-clean`, `command:clean`) that OWNS the command AND (K1-alpha core-minimization) the **shared retention ENGINE** itself — `pruneImagesByRetention`, `pruneCheckRuns`, `pruneBuildCandyDirs`, `invalidateImageTags`, `pruneDeepDanglingImages`, and the charly-labeled image-tag CalVer/label inventory (`candy/plugin-clean/retention.go`), relocated from the former `charly/retention.go` since it has zero core-only dependencies (`kit.CalVer`/`kit.ListLocalImages`/`kit.BuildActivityDir` are all sdk-portable). The plugin owns the flag grammar (`--dry-run` / `--images` / `--check` / `--deep` / `--cache` / `--scopes` / `--build-cache` / `--exports` / `--store` / `--keep` / `--invalidate`) — DERIVED from the declared category set in `schema/clean.cue` — the category orchestration, and the report output. `charly clean`'s own CLI calls the engine LOCALLY (no wire hop, same package). The other three callers — `charly box build`'s post-build prune, `charly box list tags`, and `charly check run`'s post-run prune (candy/plugin-check) — reach it via a new `verb:retention` capability (a `spec.RetentionRequest` → `spec.RetentionReply` Invoke), the SAME peer/core-adapter pattern verb:credential/verb:gpu/verb:tunnel already use: core's two callers (already running `LoadConfig` in-process) resolve `defaults.keep_images`/`keep_check_runs` themselves and pass the resolved ints in the request; plugin-check (a peer plugin, not core) reaches verb:retention via `InvokeProvider`. The SAME defaults, for its OWN CLI, resolve PLUGIN-SIDE via the shared `sdk/loaderkit.ResolveRetentionDefaultsViaExecutor` (K-wave 2 cone R6 — the former **"retention-defaults" `HostBuild` seam** `charly/host_build_retention_defaults.go` is DELETED: the loader is plugin-reachable over the reverse channel, so every `verb:retention` caller resolves the tunables itself). clean is **compiled-in** (`charly/charly.yml` `compiled_plugins:`) because its `Invoke(OpRun)` needs the in-proc reverse channel — threaded by `dispatchInProcCommand` ("Seam A") — to reach the host loader legs for that resolve; the out-of-process `CliMain` path has no reverse channel, so the categories needing a resolved keep-default (images/check/deep) error there — list/invalidate need no default and run standalone; `--cache`, `--scopes`, `--build-cache` and `--exports` need neither the defaults nor the container engine, so they run there too (and on a host whose podman is broken); `--store` needs BOTH the container engine (one of its state surfaces) and the user configuration, which it reads over the reverse channel — so it requires compiled-in placement too, and the out-of-process CLI REFUSES rather than assume the plugin's 32 GiB fallback. This is the same "plugin owns the logic + generic seams for the core-coupled bits" doctrine the vm + pod deploy plugins established — no hidden core-command forward, and no plugin-specific command logic left in core.
+`charly clean` is a **compiled-in COMMAND-class plugin** (`candy/plugin-clean`, `command:clean`) that OWNS the command AND the **shared retention ENGINE** — `pruneImagesByRetention`, `pruneCheckRuns`, `pruneBuildCandyDirs`, `invalidateImageTags`, `pruneDeepDanglingImages`, and the charly-labeled image-tag CalVer/label inventory (`candy/plugin-clean/retention.go`), all on sdk-portable primitives (`kit.CalVer`/`kit.ListLocalImages`/`kit.BuildActivityDir`). The plugin owns the flag grammar (`--dry-run` / `--images` / `--check` / `--deep` / `--cache` / `--scopes` / `--build-cache` / `--exports` / `--store` / `--keep` / `--invalidate`) — DERIVED from the declared category set in `schema/clean.cue` — the category orchestration, and the report output. `charly clean`'s own CLI calls the engine LOCALLY (no wire hop, same package). Four peer callers — `charly box build`'s post-build prune and `charly box list tags` (candy/plugin-box), `charly check run`'s post-run prune (candy/plugin-check) and `charly vm build`'s post-build prune (candy/plugin-vm) — reach it via the `verb:retention` capability (a `spec.RetentionRequest` → `spec.RetentionReply` Invoke) over `InvokeProvider`, the SAME peer pattern verb:credential/verb:gpu/verb:tunnel use. Every caller, this CLI included, reads what to keep from the local document's `section.operations.retention` (DESIGN D-STORE-16) through `kit.LocalRetention` — a file read, needing no reverse channel — and passes it as `RetentionRequest.Retention`. clean is **compiled-in** (`charly/charly.yml` `compiled_plugins:`) because `--store` reads the user configuration over the in-proc reverse channel threaded by `dispatchInProcCommand` ("Seam A"); the out-of-process `CliMain` path has no reverse channel, so only `--store` refuses there — the retention categories, list and invalidate run standalone, and `--cache`, `--scopes`, `--build-cache` and `--exports` need neither the retention nor the container engine, so they run there too (and on a host whose podman is broken); `--store` needs BOTH the container engine (one of its state surfaces) and the user configuration, which it reads over the reverse channel — so it requires compiled-in placement, and the out-of-process CLI REFUSES rather than assume the plugin's 32 GiB fallback. The plugin owns the logic and reaches the core-coupled bits over generic seams — no hidden core-command forward, and no plugin-specific command logic in core.
 
 Two artifact classes, two policies (operator principle):
 
-- **Reusable → keep-last-N, configurable in `defaults:`.** Container image tags
-  and `.check` run output. Retention is set in `charly.yml` `defaults:` and
-  applied automatically at creation; `charly clean` applies it on demand.
+- **Reusable → keep-last-N, configurable in the local document's `section:`.** Container
+  image tags and `.check` run output. Retention is the MACHINE's, never a project's: it is set
+  in the operations plugin's section of the local (per-host) document and applied
+  automatically at creation; `charly clean` applies it on demand.
 
-## Config (charly.yml `defaults:`)
+## Config (the local document's `section.operations.retention`)
 
 ```yaml
-defaults:
-  keep_images: 3      # per box: newest 3 distinct images, and at most 3 tags
-                      # of each, after `charly box build`
-  keep_check_runs: 3   # newest run dirs to keep per bed/score after `charly check run`
+# the local document (per-host charly.yml)
+section:
+  operations:
+    retention:
+      image: 3       # per box: newest 3 distinct images, and at most 3 tags
+                     # of each, after `charly box build`
+      check_run: 3   # newest run dirs to keep per bed/score after `charly check run`
 ```
 
-`0` (or absent → built-in fallback `0`) **disables** that retention. The repo
-opts in; third-party configs get no surprise pruning until they set a value.
+An absent count **disables** that retention (DESIGN D-STORE-16): a machine gets no surprise
+pruning until it sets a value. A repository's `charly.yml` carries none of it — a project file is
+shared, a host's disk is not. Every pruning command reads this one section (`kit.LocalRetention`).
 
 ## Commands
 
@@ -44,7 +49,7 @@ charly clean --deep        # store-wide untagged/dangling-image purge (see below
                            # this category unless combined with --images/--check
 charly clean --deep --dry-run   # the safe default probe: report the would-remove count +
                                 # an UPPER-BOUND reclaimable-bytes figure for --deep; touch nothing
-charly clean --keep N     # override the retention count for this run (0 = use defaults:)
+charly clean --keep N     # override the retention count for this run (0 = section.operations.retention)
 charly clean --invalidate '<glob>'   # remove charly-labeled image tags matching the glob
                                      # (full ref or last segment; in-use skipped; runs ONLY this)
 charly clean --cache      # reclaim unreferenced blobs from every named charly cache (the
@@ -169,7 +174,7 @@ removal is possible, so the sweep never half-deletes a store and never claims a 
 perform. A directory the user OWNS but cannot write is not a blocker (the owner may relax the mode);
 an empty read-only directory is not a blocker either (rmdir needs write on the PARENT, not on the
 directory itself). Both paths come from `sdk/buildkitdrive`; nothing here builds a `<cache>/buildkitd`
-path by hand, and the sweep needs neither the container engine nor the resolved keep-defaults — so it
+path by hand, and the sweep needs neither the container engine nor the retention — so it
 works on a host whose podman is missing or broken.
 
 ## The `--store` category — `D-STORE-7`, the image store's ENTRY policy
@@ -181,7 +186,7 @@ build APPENDS (a rebuild produces a different digest, so it is a different key b
 never a replacement). Nothing else ever removed an entry, so a store measured at 283 GiB / 172
 entries on the host this was written on grew by one artifact per rebuild forever.
 
-**It is a REFERENCE rule, never a recency one.** `keep_images`' "newest N" would delete a running
+**It is a REFERENCE rule, never a recency one.** `retention.image`'s "newest N" would delete a running
 deployment's image if it happened to be the fourth; `--store` asks what charly's own state still
 names, from two surfaces read through shared resolvers:
 
@@ -285,7 +290,7 @@ cannot be read, is REFUSED and reported by name. Because the image store is neve
 
 ## What gets pruned (and what never does)
 
-**Image-tag retention** (`keep_images`): images are grouped by the
+**Image-tag retention** (`retention.image`): images are grouped by the
 `ai.opencharly.box` label and ordered by the `ai.opencharly.version` CalVer label
 **when both rows carry one**, then a row carrying that label before one that does
 not, then **image creation time**, and only then the build tag.
@@ -311,13 +316,13 @@ tag"* is true of the image budget and **false of the tag budget**.
 
 Why the tag cannot serve as the *image* recency key: `charly box build --tag` REPLACES
 the CalVer tag, so a bed build carries `check-<bed>-<calver>`, which parses as no CalVer
-at all. Ordering distinct images on the tag made every member of such a group compare
-equal, so `keep_images: N` kept an arbitrary N and could delete the newest build.
+at all. Ordering distinct images on the tag makes every member of such a group compare
+equal, so `retention.image: N` would keep an arbitrary N and could delete the newest build.
 Creation time is the only recency key total over the tags charly mints — and it is
 exactly the key that ties within one image, which is why the tag still ranks that image's
 own rows.
 
-`keep_images: N` budgets **two ordinals**: the newest N **distinct images** per group
+`retention.image: N` budgets **two ordinals**: the newest N **distinct images** per group
 survive — a *distinct image* being a distinct image ID, so every tag pointing at one ID
 counts once — **and at most N tags of each, the same N** — so one image wearing many
 CalVer tags no longer consumes the whole budget, starving the distinct images behind it,
@@ -330,7 +335,7 @@ on that key**, and a stable sort then keeps whatever order the engine listed the
 which of several undatable tags survives the tag budget is NOT specified, and if the
 image itself carries a datable `ai.opencharly.version` label those rows are **not**
 protected by the undatable-row exemption (that guard needs BOTH to be undatable). Do not
-rely on `keep_images` to preserve a `latest` or a hand-applied tag on a
+rely on `retention.image` to preserve a `latest` or a hand-applied tag on a
 frequently-rebuilt image — pin it with a full ref, or keep it on an image that retention
 does not group.
 
@@ -342,7 +347,7 @@ label) are never touched, and a tag row is exempted only when it has NEITHER a d
 so a row with either one is a normal candidate. A bed build (datable label, non-CalVer
 tag) is therefore prunable, not exempt.
 
-**Check-run retention** (`keep_check_runs`): each `.check/<bed|score>/` dir is
+**Check-run retention** (`retention.check_run`): each `.check/<bed|score>/` dir is
 trimmed to the newest N run artifacts — CalVer-named run dirs (bed runs),
 `runs/<id>/` dirs (score iterations), and `result-<calver>.yml` files.
 **`NOTES.md` is ALWAYS preserved** (it's the durable Syncthing-replicated harness
@@ -357,21 +362,22 @@ backstop refuses it). The real run silently retains such in-use images.
 
 The same retention runs automatically (no flag needed):
 
-- After `charly box build` (push runs excluded) → `keep_images`.
-- After `charly check run` (any path: bed / score) → `keep_check_runs`,
+- After `charly box build` (push runs excluded) → `retention.image`.
+- After `charly check run` (any path: bed / score) → `retention.check_run`,
   after the new run's output is written so the newest run is kept.
+- After `charly vm build` → `retention.image`, over the VM box's own tags.
 
 **The post-build pass reclaims tags, never whole images.** It runs while the build
 still holds its own build-activity lock, so it always observes a live build, and the
 live-build path never removes an image's LAST tag — the guard that protects a
 concurrent build's base. A build therefore trims surplus tag rows from images that
 wear several and leaves every single-tagged image in place, so the **distinct-image**
-half of `keep_images` is not enforced by building. Nothing reports this: the summary
+half of `retention.image` is not enforced by building. Nothing reports this: the summary
 counts what it removed, not what it selected and could not remove.
 
 `charly clean` exists for on-demand sweeps and to clear a pre-existing backlog — and
 it is the only verb that reclaims a distinct image, so a project that only ever builds
-accumulates them past `keep_images` indefinitely.
+accumulates them past `retention.image` indefinitely.
 
 ## Out of scope
 
@@ -409,27 +415,20 @@ charly-labeled dangling sweep via `pruneDanglingImages`/`selectDanglingImages`
 (onlyCharly=true, the default sweep) and `pruneDeepDanglingImages` (onlyCharly=false, `--deep`)
 are both thin wrappers over the ONE shared selection + removal engine (R2 — no duplicated
 listing/removal logic between the two categories). The engine is reached two ways: `charly
-clean`'s own CLI calls `runRetention` in-package (no wire hop); the three OTHER callers reach
-`verb:retention` — the build command's post-build prune (`candy/plugin-box/box.go`'s
-`pruneAfterBuild`, resolving `defaults.keep_images` itself and passing it pre-resolved) and
-`charly box list tags` (`candy/plugin-box`'s `listImageTags` via `verb:retention`) resolve+Invoke
-the compiled-in provider directly (`providerRegistry.resolve
-(ClassVerb, "retention")`); `charly check run`'s post-run prune (the `command:check` plugin's
-harness, `candy/plugin-check`) reaches it over the PLUGIN↔PLUGIN `InvokeProvider` peer-dispatch
-leg (F10) instead, since it is itself a plugin and cannot resolve the core registry directly.
-Both non-core-adapter callers resolve `defaults.keep_images`/`keep_check_runs`
-PLUGIN-SIDE via the shared `sdk/loaderkit.ResolveRetentionDefaultsViaExecutor`
-(K-wave 2 cone R6 — the former "retention-defaults" `HostBuild` seam
-`charly/host_build_retention_defaults.go` is DELETED), reached over the compiled-in in-proc
-reverse channel threaded by `dispatchInProcCommand` (`charly/provider_command_external.go`).
-Retention keys live on `spec.BoxConfig` (CUE-sourced), merged via `mergeBoxConfig`
-(`spec/spec/merge_unified.go`), validated in `candy/plugin-box/validate_config_rules.go`
-(the `>= 0` keep rule — the former core `validateBuildTunables`/`validate.go` are DELETED,
-K-wave 2 cone R1).
+clean`'s own CLI calls `runRetention` in-package (no wire hop); the four OTHER callers —
+plugin-box's post-build prune (`candy/plugin-box/box.go`'s `pruneAfterBuild`) and
+`charly box list tags` (`listImageTags`), plugin-check's post-run prune (`hostRetention`), and
+plugin-vm's post-build prune (`pruneAfterVmBuild`) — reach `verb:retention` over the
+PLUGIN↔PLUGIN `InvokeProvider` peer-dispatch leg (F10).
+Every caller — this CLI, the post-build prune and the post-run prune — reads the retention from
+the local document's `section.operations.retention` through `kit.LocalRetention` (sdk/kit) and
+passes it as `RetentionRequest.Retention`; the engine never reads a document itself, and its reply
+echoes the counts it applied (`RetentionReply.Retention`). The section is typed by CUE
+(`#OperationsSection` / `#Retention` in spec/schema/section.cue, each count a `#Count`), which is
+the one place its range is stated.
 
 ## Cross-References
 
-- `/charly-build:build` — `charly box build` + the `keep_images` auto-prune.
-- `/charly-check:check` — `charly check run` + the `keep_check_runs` auto-prune.
+- `/charly-build:build` — `charly box build` + the `retention.image` auto-prune.
+- `/charly-check:check` — `charly check run` + the `retention.check_run` auto-prune.
 - `/charly-vm:vm` — `charly vm destroy --disk` for VM disk removal.
-- `/charly-image:image` — the `defaults:` block where retention keys live.

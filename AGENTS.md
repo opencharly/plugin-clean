@@ -22,8 +22,8 @@ Canonical files:
 
 ## Load these skills first (R0)
 
-- `/charly-core:clean` — the `charly clean` reference (retention, `keep_images`
-  / `keep_check_runs`, image-tag pruning, `.check` run cleanup). Load before
+- `/charly-core:clean` — the `charly clean` reference (the local document's
+  `section.operations.retention`, image-tag pruning, `.check` run cleanup). Load before
   changing the categories or the retention engine.
 - `/charly-internals:plugin` — the plugin authoring reference: the `plugin:`
   block, the `command` + `verb` provider classes, the per-plugin CUE-schema

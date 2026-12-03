@@ -10,26 +10,23 @@ import (
 
 	"github.com/opencharly/sdk"
 	"github.com/opencharly/sdk/kit"
-	"github.com/opencharly/sdk/loaderkit"
 	"github.com/opencharly/spec/spec"
 )
 
 // command.go — the externalized `charly clean` command. The plugin OWNS the flag grammar, the
-// category orchestration, the output, AND (K1-alpha core-minimization) the SHARED retention
-// ENGINE itself (retention.go — image-tag / build-candy / check-run pruning + the --deep
-// store-wide dangling-image purge, also called by `charly box build` / `charly check run` /
-// `charly box list tags` via verb:retention, the peer-adapter pattern verb:credential/verb:gpu/
-// verb:tunnel already use). The engine runs LOCALLY here — no wire hop for the plugin's own CLI.
-// The project's defaults.keep_images / keep_check_runs resolve PLUGIN-SIDE via the shared
-// sdk/loaderkit.ResolveRetentionDefaultsViaExecutor (K-wave 2 cone R6 — the "retention-defaults"
-// HostBuild seam is DELETED: the loader is plugin-reachable). No hidden core-command forward.
+// category orchestration, the output, AND the SHARED retention ENGINE itself (retention.go —
+// image-tag / build-candy / check-run pruning + the --deep store-wide dangling-image purge, also
+// called by `charly box build`, `charly box list tags`, `charly check run` and `charly vm build`
+// via verb:retention, the peer pattern verb:credential/verb:gpu/verb:tunnel use). The engine runs LOCALLY here — no wire hop for the plugin's own CLI.
+// What it keeps is the MACHINE's: the local document's `section.operations.retention` (DESIGN
+// D-STORE-16), read through kit.LocalRetention — a file read, so it needs no reverse channel and
+// works in either placement. No hidden core-command forward.
 //
 // clean is COMPILED-IN (charly.yml compiled_plugins): its Invoke(OpRun) runs in charly's process
 // and gets the in-proc reverse channel (provider_command_external.go dispatchInProcCommand
-// threads it), so the loader resolve reaches the host loader legs. The out-of-process cliMain path
-// has NO reverse channel, so --invalidate/images/check/deep (which need the resolved keep-defaults)
-// error there; runCleanCLI's own engine calls otherwise work standalone (list/invalidate need no
-// defaults).
+// threads it), which the `--store` category needs to read the user configuration. The
+// out-of-process cliMain path has NO reverse channel, so `--store` refuses there; every other
+// category runs standalone.
 //
 // THE CATEGORY SET IS DECLARED IN THE SCHEMA, NOT HERE (categories.go + schema/clean.cue): this file
 // registers one flag per declared row and prints what the plan resolved to. There is no
@@ -69,7 +66,7 @@ func newCleanFlagSet(f *cleanFlags) (*flag.FlagSet, error) {
 	}
 	fs := flag.NewFlagSet("clean", flag.ContinueOnError)
 	fs.BoolVar(&f.dryRun, "dry-run", false, "Print everything that would be removed; touch nothing")
-	fs.IntVar(&f.keep, "keep", 0, "Override the retention count for this run (0 = use defaults:)")
+	fs.IntVar(&f.keep, "keep", 0, "Override the retention count for this run (0 = the local document's section.operations.retention)")
 	fs.StringVar(&f.invalidate, "invalidate", "", "Remove every charly-labeled image tag matching this glob (full ref or last path segment); runs ONLY the invalidation")
 	f.vars = make(map[string]*bool, len(cats))
 	for _, c := range cats {
@@ -100,7 +97,7 @@ func runCleanCLI(ctx context.Context, exec *sdk.Executor, args []string) error {
 		tag = "would remove"
 	}
 
-	// --invalidate: targeted image-tag invalidation ONLY. Needs no keep-defaults.
+	// --invalidate: targeted image-tag invalidation ONLY. Needs no retention.
 	if f.invalidate != "" {
 		reply := runRetention(spec.RetentionRequest{Dir: dir, DryRun: f.dryRun, Invalidate: f.invalidate})
 		if reply.Error != "" {
@@ -121,21 +118,19 @@ func runCleanCLI(ctx context.Context, exec *sdk.Executor, args []string) error {
 	// Two independent capabilities are needed per category, and only the categories that use them
 	// pay for them:
 	//
-	//   * the loader-resolved keep-defaults — only `--images` and `--check` (and `--deep`, which
-	//     resolves them for the report's counts). Resolved PLUGIN-SIDE through the in-proc reverse
-	//     channel, so those three need compiled-in placement; `--cache`, `--scopes` and
-	//     `--build-cache` do not.
+	//   * the retention — only `--images` and `--check` keep a count. It is the local document's
+	//     `section.operations.retention` (kit.LocalRetention), read only for those two, so a
+	//     malformed section never fails a category that keeps nothing.
 	//   * the container engine — only the categories that touch the container store: `--images`,
 	//     `--deep` and `--invalidate`/`list`. The engine is resolved INSIDE runRetentionOutcome for
 	//     exactly those, so `--cache`, `--check`, `--scopes` and `--build-cache` run on a host whose
 	//     podman is absent or broken, which is the state a host with a hung build scope is most
 	//     likely to be in.
-	var keepImages, keepCheck int
-	if plan.images || plan.check || plan.deep {
-		var derr error
-		keepImages, keepCheck, derr = resolveRetentionDefaults(ctx, exec, dir)
-		if derr != nil {
-			return derr
+	var retention *spec.Retention
+	if plan.images || plan.check {
+		var rerr error
+		if retention, rerr = kit.LocalRetention(ctx); rerr != nil {
+			return rerr
 		}
 	}
 	// The store ceiling is the MACHINE's (`~/.config/charly/charly.yml`), not the project's, so it is
@@ -156,7 +151,7 @@ func runCleanCLI(ctx context.Context, exec *sdk.Executor, args []string) error {
 	if plan.any() {
 		out := runRetentionOutcome(spec.RetentionRequest{
 			Dir: dir, DryRun: f.dryRun, Images: plan.images, Check: plan.check, Deep: plan.deep, Cache: plan.cache,
-			Keep: f.keep, KeepImages: keepImages, KeepCheckRuns: keepCheck,
+			Keep: f.keep, Retention: retention,
 		}, plan, budget)
 		if out.Reply.Error != "" {
 			return fmt.Errorf("%s", out.Reply.Error)
@@ -183,7 +178,7 @@ func printRetentionResult(w io.Writer, tag string, plan cleanPlan, out retention
 	reply := out.Reply
 	var lines []string
 	if plan.images {
-		lines = append(lines, fmt.Sprintf("images: %s %d tag(s) (keep_images=%d)\n", tag, len(reply.ImageRefs), reply.KeepImages))
+		lines = append(lines, fmt.Sprintf("images: %s %d tag(s) (retention.image=%d)\n", tag, len(reply.ImageRefs), retainedImageCount(reply)))
 		for _, r := range reply.ImageRefs {
 			lines = append(lines, fmt.Sprintf("  %s\n", r))
 		}
@@ -194,13 +189,13 @@ func printRetentionResult(w io.Writer, tag string, plan cleanPlan, out retention
 		// conflation this reporting exists to end. A skip still replaces the count, never joins it.
 		lines = append(lines, sweepLines("staging", out.StagingSkip,
 			fmt.Sprintf("%s %d dead buildah staging dir(s)", tag, len(reply.StagingDirs)), reply.StagingDirs)...)
-		lines = append(lines, fmt.Sprintf("build: %s %d staging dir(s) under .build/_candy (keep_images=%d)\n", tag, len(reply.BuildDirs), reply.KeepImages))
+		lines = append(lines, fmt.Sprintf("build: %s %d staging dir(s) under .build/_candy (retention.image=%d)\n", tag, len(reply.BuildDirs), retainedImageCount(reply)))
 		for _, p := range reply.BuildDirs {
 			lines = append(lines, fmt.Sprintf("  %s\n", p))
 		}
 	}
 	if plan.check {
-		lines = append(lines, fmt.Sprintf("check: %s %d run artifact(s) (keep_check_runs=%d, NOTES.md preserved)\n", tag, len(reply.CheckPaths), reply.KeepCheckRuns))
+		lines = append(lines, fmt.Sprintf("check: %s %d run artifact(s) (retention.check_run=%d, NOTES.md preserved)\n", tag, len(reply.CheckPaths), retainedCheckRunCount(reply)))
 		for _, p := range reply.CheckPaths {
 			lines = append(lines, fmt.Sprintf("  %s\n", p))
 		}
@@ -456,18 +451,20 @@ func sweepLines(label string, skip *retentionSkip, count string, items []string)
 	return lines
 }
 
-// resolveRetentionDefaults resolves defaults.keep_images/keep_check_runs PLUGIN-SIDE via the
-// shared sdk/loaderkit.ResolveRetentionDefaultsViaExecutor (K-wave 2 cone R6 — the former
-// "retention-defaults" HostBuild seam is DELETED; the loader is plugin-reachable over the reverse
-// channel, so the retention engine's keep-defaults input no longer needs a host round-trip). exec
-// is nil on the out-of-process cliMain path (no reverse channel) → a clear error naming the
-// compiled-in requirement for the categories that need a resolved default.
-func resolveRetentionDefaults(ctx context.Context, exec *sdk.Executor, dir string) (keepImages, keepCheck int, err error) {
-	if exec == nil {
-		return 0, 0, fmt.Errorf("charly clean --images/--check/--deep requires compiled-in placement (the loader reverse channel is unavailable out-of-process)")
+// retainedImageCount / retainedCheckRunCount are the counts the engine applied, as its reply
+// echoes them (0 when the run kept none).
+func retainedImageCount(reply spec.RetentionReply) int {
+	if reply.Retention == nil {
+		return 0
 	}
-	keepImages, keepCheck = loaderkit.ResolveRetentionDefaultsViaExecutor(ctx, exec, dir)
-	return keepImages, keepCheck, nil
+	return retainedCount(reply.Retention.Image)
+}
+
+func retainedCheckRunCount(reply spec.RetentionReply) int {
+	if reply.Retention == nil {
+		return 0
+	}
+	return retainedCount(reply.Retention.CheckRun)
 }
 
 // exportLines renders the `exports` category: the live-build guard's decision IN PLACE OF the
