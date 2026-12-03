@@ -41,7 +41,7 @@ func TestEffectiveRetention(t *testing.T) {
 }
 
 // TestRunRetentionOutcome_EchoesAppliedRetention: the reply carries the counts the engine applied,
-// so a caller reports what was kept rather than what it asked for.
+// so a caller reports the counts the engine applied rather than the ones it asked for.
 func TestRunRetentionOutcome_EchoesAppliedRetention(t *testing.T) {
 	dir := t.TempDir()
 	out := runRetentionOutcome(spec.RetentionRequest{Dir: dir, Check: true, DryRun: true, Keep: 4,
@@ -94,7 +94,7 @@ func TestRunCleanCLI_CheckReadsLocalSection(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := runCleanCLI(context.Background(), nil, []string{"--check", "--dry-run"}); err == nil {
-		t.Fatal("an unreadable section must fail the retention category, never prune as if nothing were set")
+		t.Fatal("an unreadable section must fail the retention category, never prune as if the section set nothing")
 	}
 }
 

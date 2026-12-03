@@ -88,8 +88,8 @@ func TestPruneImagesByRetention(t *testing.T) {
 	}
 }
 
-// TestPruneImagesByRetention_SharedID is the regression guard for the
-// retention.image over-removal bug: a content-stable image rebuilt many times has
+// TestPruneImagesByRetention_SharedID guards `retention.image` against over-removal: a
+// content-stable image rebuilt many times has
 // MANY CalVer tags all pointing at ONE image id. podman lists one row per tag,
 // each row's Names listing every tag — model that worst case (pre-dedup input)
 // to prove retention is per-TAG and never wipes the just-built/newest tag.
@@ -428,10 +428,11 @@ func imgAt(id, name, short, version string, created int64) kit.LocalImageInfo {
 // only member of it that DESTROYS rather than mis-answers.
 //
 // `charly box build --tag` REPLACES the CalVer tag, so every bed build carries
-// `check-<bed>-<calver>` — which parses as NO CalVer. A group of bed-tagged images therefore had
-// OkTag false for EVERY member, so the sort's final comparator (`OkTag && !OkTag`) was false for
-// every pair and the surviving order was whatever `podman images` happened to emit. `retention.image:
-// N` then kept an ARBITRARY N: it could delete the newest bed build and keep older ones.
+// `check-<bed>-<calver>` — which parses as NO CalVer. A group of bed-tagged images therefore has
+// OkTag false for EVERY member, so without creation time the sort's final comparator
+// (`OkTag && !OkTag`) is false for every pair, the surviving order is whatever `podman images`
+// emits, and `retention.image: N` keeps an ARBITRARY N: it can delete the newest bed build and
+// keep older ones.
 //
 // The fixture is emitted OLDEST-FIRST on purpose — a stable sort leaves it untouched under the
 // pre-fix comparator, which is exactly how the defect presented. Fails without the fix.
@@ -495,7 +496,7 @@ func TestCharlyImageTags_BedTaggedKeepsTheNewest(t *testing.T) {
 		t.Fatal("no tags grouped")
 	}
 	if want := "ghcr.io/opencharly/check-agent-box:check-agent-pod-2026.227.1300"; got[0].Ref != want {
-		t.Fatalf("the retained tag under retention.image: 1 would be %q, want %q — the sweep would delete the build that was just made", got[0].Ref, want)
+		t.Fatalf("the retained tag under retention.image: 1 would be %q, want %q — the sweep would delete the build just made", got[0].Ref, want)
 	}
 }
 
@@ -507,8 +508,8 @@ func refsOf(in []imageTagInfo) []string {
 	return out
 }
 
-// TestPruneImagesByRetention_DistinctImageBudget is the regression guard for the retention.image
-// refs-vs-artifacts defect: `retention.image: N` must budget N DISTINCT IMAGES, not N tag rows.
+// TestPruneImagesByRetention_DistinctImageBudget guards the two-ordinal budget:
+// `retention.image: N` budgets N DISTINCT IMAGES, not N tag rows.
 //
 // Fixture — one image wearing three tags, then three older distinct images:
 //
@@ -517,8 +518,8 @@ func refsOf(in []imageTagInfo) []string {
 //	         ccc  1 tag    <- distinct image #3  MUST SURVIVE
 //	oldest   ddd  1 tag    <- distinct image #4  MUST BE REMOVED
 //
-// Pre-fix, ranking by TAG INDEX gave aaa's three tags ranks 0-2, exhausting retention.image: 3, so
-// bbb, ccc AND ddd all fell outside the budget and were pruned — the over-prune this fixes.
+// Ranking by TAG INDEX alone gives aaa's three tags ranks 0-2, exhausting `retention.image: 3`, so
+// bbb, ccc AND ddd all fall outside the budget and are pruned — the over-prune this test refuses.
 //
 // The canary pair is deliberate: the plausible over-broad fix ("keep every tag of every image")
 // passes the must-survive half and FAILS the must-be-removed half, so only a correct fix is green.

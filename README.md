@@ -84,11 +84,9 @@ reports as the image ID) and at most N tags of each. Ordering is by CREATION
 TIME, the only recency key total over the tags charly mints (a `--tag` build
 replaces the CalVer tag, so a bed build's `check-<bed>-<calver>` parses as no
 CalVer at all), with the build-tag CalVer as the tiebreak. The
-`ai.opencharly.version` label is **not** an ordering key: the schema-versioning
-removal stopped emitting it, and ordering by it made a pre-cutover (labelled)
-image outrank a newer unlabelled one — an inversion that could delete the newest
-image (`opencharly/plugin-clean#10`). Nothing charly writes populates that label
-today.
+`ai.opencharly.version` label is **not** an ordering key: charly writes no such
+label, and ordering by it would let an older labelled image outrank a newer
+unlabelled one — an inversion that can delete the newest image.
 
 ## How to use it
 

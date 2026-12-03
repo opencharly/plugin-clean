@@ -13,7 +13,7 @@ description: |-
 the on-demand counterpart to the auto-pruning that runs after `charly box build`
 and `charly check run`.
 
-`charly clean` is a **compiled-in COMMAND-class plugin** (`candy/plugin-clean`, `command:clean`) that OWNS the command AND (K1-alpha core-minimization) the **shared retention ENGINE** itself — `pruneImagesByRetention`, `pruneCheckRuns`, `pruneBuildCandyDirs`, `invalidateImageTags`, `pruneDeepDanglingImages`, and the charly-labeled image-tag CalVer/label inventory (`candy/plugin-clean/retention.go`), relocated from the former `charly/retention.go` since it has zero core-only dependencies (`kit.CalVer`/`kit.ListLocalImages`/`kit.BuildActivityDir` are all sdk-portable). The plugin owns the flag grammar (`--dry-run` / `--images` / `--check` / `--deep` / `--cache` / `--scopes` / `--build-cache` / `--exports` / `--store` / `--keep` / `--invalidate`) — DERIVED from the declared category set in `schema/clean.cue` — the category orchestration, and the report output. `charly clean`'s own CLI calls the engine LOCALLY (no wire hop, same package). The other three callers — `charly box build`'s post-build prune, `charly box list tags`, and `charly check run`'s post-run prune (candy/plugin-check) — reach it via the `verb:retention` capability (a `spec.RetentionRequest` → `spec.RetentionReply` Invoke) over `InvokeProvider`, the SAME peer pattern verb:credential/verb:gpu/verb:tunnel already use. Every caller, this CLI included, reads what to keep from the local document's `section.operations.retention` (DESIGN D-STORE-16) through `kit.LocalRetention` — a file read, needing no reverse channel — and passes it as `RetentionRequest.Retention`. clean is **compiled-in** (`charly/charly.yml` `compiled_plugins:`) because `--store` reads the user configuration over the in-proc reverse channel threaded by `dispatchInProcCommand` ("Seam A"); the out-of-process `CliMain` path has no reverse channel, so only `--store` refuses there — the retention categories, list and invalidate run standalone, and `--cache`, `--scopes`, `--build-cache` and `--exports` need neither the retention nor the container engine, so they run there too (and on a host whose podman is broken); `--store` needs BOTH the container engine (one of its state surfaces) and the user configuration, which it reads over the reverse channel — so it requires compiled-in placement too, and the out-of-process CLI REFUSES rather than assume the plugin's 32 GiB fallback. This is the same "plugin owns the logic + generic seams for the core-coupled bits" doctrine the vm + pod deploy plugins established — no hidden core-command forward, and no plugin-specific command logic left in core.
+`charly clean` is a **compiled-in COMMAND-class plugin** (`candy/plugin-clean`, `command:clean`) that OWNS the command AND the **shared retention ENGINE** — `pruneImagesByRetention`, `pruneCheckRuns`, `pruneBuildCandyDirs`, `invalidateImageTags`, `pruneDeepDanglingImages`, and the charly-labeled image-tag CalVer/label inventory (`candy/plugin-clean/retention.go`), all on sdk-portable primitives (`kit.CalVer`/`kit.ListLocalImages`/`kit.BuildActivityDir`). The plugin owns the flag grammar (`--dry-run` / `--images` / `--check` / `--deep` / `--cache` / `--scopes` / `--build-cache` / `--exports` / `--store` / `--keep` / `--invalidate`) — DERIVED from the declared category set in `schema/clean.cue` — the category orchestration, and the report output. `charly clean`'s own CLI calls the engine LOCALLY (no wire hop, same package). Four peer callers — `charly box build`'s post-build prune and `charly box list tags` (candy/plugin-box), `charly check run`'s post-run prune (candy/plugin-check) and `charly vm build`'s post-build prune (candy/plugin-vm) — reach it via the `verb:retention` capability (a `spec.RetentionRequest` → `spec.RetentionReply` Invoke) over `InvokeProvider`, the SAME peer pattern verb:credential/verb:gpu/verb:tunnel use. Every caller, this CLI included, reads what to keep from the local document's `section.operations.retention` (DESIGN D-STORE-16) through `kit.LocalRetention` — a file read, needing no reverse channel — and passes it as `RetentionRequest.Retention`. clean is **compiled-in** (`charly/charly.yml` `compiled_plugins:`) because `--store` reads the user configuration over the in-proc reverse channel threaded by `dispatchInProcCommand` ("Seam A"); the out-of-process `CliMain` path has no reverse channel, so only `--store` refuses there — the retention categories, list and invalidate run standalone, and `--cache`, `--scopes`, `--build-cache` and `--exports` need neither the retention nor the container engine, so they run there too (and on a host whose podman is broken); `--store` needs BOTH the container engine (one of its state surfaces) and the user configuration, which it reads over the reverse channel — so it requires compiled-in placement, and the out-of-process CLI REFUSES rather than assume the plugin's 32 GiB fallback. The plugin owns the logic and reaches the core-coupled bits over generic seams — no hidden core-command forward, and no plugin-specific command logic in core.
 
 Two artifact classes, two policies (operator principle):
 
@@ -316,8 +316,8 @@ tag"* is true of the image budget and **false of the tag budget**.
 
 Why the tag cannot serve as the *image* recency key: `charly box build --tag` REPLACES
 the CalVer tag, so a bed build carries `check-<bed>-<calver>`, which parses as no CalVer
-at all. Ordering distinct images on the tag made every member of such a group compare
-equal, so `retention.image: N` kept an arbitrary N and could delete the newest build.
+at all. Ordering distinct images on the tag makes every member of such a group compare
+equal, so `retention.image: N` would keep an arbitrary N and could delete the newest build.
 Creation time is the only recency key total over the tags charly mints — and it is
 exactly the key that ties within one image, which is why the tag still ranks that image's
 own rows.
@@ -365,6 +365,7 @@ The same retention runs automatically (no flag needed):
 - After `charly box build` (push runs excluded) → `retention.image`.
 - After `charly check run` (any path: bed / score) → `retention.check_run`,
   after the new run's output is written so the newest run is kept.
+- After `charly vm build` → `retention.image`, over the VM box's own tags.
 
 **The post-build pass reclaims tags, never whole images.** It runs while the build
 still holds its own build-activity lock, so it always observes a live build, and the
@@ -414,14 +415,11 @@ charly-labeled dangling sweep via `pruneDanglingImages`/`selectDanglingImages`
 (onlyCharly=true, the default sweep) and `pruneDeepDanglingImages` (onlyCharly=false, `--deep`)
 are both thin wrappers over the ONE shared selection + removal engine (R2 — no duplicated
 listing/removal logic between the two categories). The engine is reached two ways: `charly
-clean`'s own CLI calls `runRetention` in-package (no wire hop); the three OTHER callers reach
-`verb:retention` — the build command's post-build prune (`candy/plugin-box/box.go`'s
-`pruneAfterBuild`) and
-`charly box list tags` (`candy/plugin-box`'s `listImageTags` via `verb:retention`) resolve+Invoke
-the compiled-in provider directly (`providerRegistry.resolve
-(ClassVerb, "retention")`); `charly check run`'s post-run prune (the `command:check` plugin's
-harness, `candy/plugin-check`) reaches it over the PLUGIN↔PLUGIN `InvokeProvider` peer-dispatch
-leg (F10) instead, since it is itself a plugin and cannot resolve the core registry directly.
+clean`'s own CLI calls `runRetention` in-package (no wire hop); the four OTHER callers —
+plugin-box's post-build prune (`candy/plugin-box/box.go`'s `pruneAfterBuild`) and
+`charly box list tags` (`listImageTags`), plugin-check's post-run prune (`hostRetention`), and
+plugin-vm's post-build prune (`pruneAfterVmBuild`) — reach `verb:retention` over the
+PLUGIN↔PLUGIN `InvokeProvider` peer-dispatch leg (F10).
 Every caller — this CLI, the post-build prune and the post-run prune — reads the retention from
 the local document's `section.operations.retention` through `kit.LocalRetention` (sdk/kit) and
 passes it as `RetentionRequest.Retention`; the engine never reads a document itself, and its reply

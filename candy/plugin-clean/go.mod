@@ -2,7 +2,10 @@ module github.com/opencharly/plugin-clean/candy/plugin-clean
 
 go 1.26.8
 
-require github.com/opencharly/sdk v0.2026337.1320
+require (
+	github.com/opencharly/sdk v0.2026337.1320
+	gopkg.in/yaml.v3 v3.0.1
+)
 
 require (
 	cuelabs.dev/go/oci/ociregistry v0.0.0-20251212221603-3adeb8663819 // indirect
@@ -43,5 +46,4 @@ require (
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20260825221802-da73d73af1c5 // indirect
 	google.golang.org/grpc v1.83.2 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
-	gopkg.in/yaml.v3 v3.0.1
 )

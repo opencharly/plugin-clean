@@ -62,13 +62,14 @@ func retainedCount(n *int) int {
 }
 
 // runRetention dispatches one verb:retention request to the requested category(ies) and
-// returns the reply. Mirrors the former charly/host_build_retention.go dispatch, plus the
-// new `list` (charly box list tags) and `build_prune` (the narrow post-build-only scope)
-// actions this relocation adds. req.Retention arrives PRE-RESOLVED: the caller's local document's
-// `section.operations.retention` (DESIGN D-STORE-16, read through kit.LocalRetention — the plugin's
-// own CLI, plugin-check's post-run hook, plugin-box's post-build prune and plugin-vm's post-build
-// prune all read that one section); an absent count disables its category. This engine never
-// reads a document itself, it only ever runs the podman/filesystem side of retention. It returns ONLY the wire
+// returns the reply: the retention categories, `list` (`charly box list tags`) and `build_prune`
+// (the narrow post-build-only scope). Its peer callers are plugin-box (the `charly box build`
+// post-build prune and `charly box list tags`), plugin-check (the `charly check run` post-run
+// prune) and plugin-vm (the `charly vm build` post-build prune); `charly clean`'s own CLI calls
+// the engine in-package. req.Retention arrives PRE-RESOLVED: each caller reads the local
+// document's `section.operations.retention` (DESIGN D-STORE-16) through kit.LocalRetention, and an
+// absent count disables its category. This engine never reads a document itself, it only ever
+// runs the podman/filesystem side of retention. It returns ONLY the wire
 // reply — a live-build skip signal is dropped here, because the shared wire type cannot carry it;
 // in-process callers that can REPORT a skip use runRetentionOutcome.
 func runRetention(req spec.RetentionRequest) spec.RetentionReply {
@@ -737,10 +738,10 @@ type imageTagInfo struct {
 	// every tag charly mints, and therefore the ordering's PRIMARY key. The CalVer keys are NOT:
 	// `charly box build --tag` REPLACES the CalVer tag, so a bed build carries
 	// `check-<bed>-<calver>`, which parses as no CalVer at all. A group of bed-tagged images
-	// therefore had OkTag false for EVERY member, the sort's final comparator was false for every
-	// pair, and the surviving order was whatever `podman images` happened to emit — so
-	// retention.image: N kept an ARBITRARY N and could delete the newest build while keeping older
-	// ones. Unlike the resolver's wrong ANSWER, this destroys an artifact.
+	// therefore has OkTag false for EVERY member, so without creation time the sort's final
+	// comparator is false for every pair, the surviving order is whatever `podman images` emits,
+	// and `retention.image: N` keeps an ARBITRARY N — it can delete the newest build while keeping
+	// older ones. Unlike a resolver's wrong ANSWER, that destroys an artifact.
 	Created int64
 }
 
@@ -949,15 +950,14 @@ func retentionRemovable(c imageTagInfo, rank, keepN int, floor kit.CalVer, floor
 	// and is protected when it qualifies. Hoisting the rank check below this one would change
 	// which rows are even considered.
 	//
-	// There is exactly ONE datable key left, and it is the tag: the `ai.opencharly.version` label
-	// that this guard used to read as a second one is never emitted any more (see
-	// imageContentIdentity), so an AND over two keys would today be an AND with a constant — and,
-	// on a store spanning the cutover, would resurrect exactly the key whose ordering inversion is
-	// opencharly/plugin-clean#10. A row is therefore exempt ONLY when its tag carries no
+	// There is exactly ONE datable key, and it is the tag: charly emits no `ai.opencharly.version`
+	// label (see imageContentIdentity), so an AND over that label and the tag is an AND with a
+	// constant, and on a store holding labelled older images beside unlabelled newer ones the label
+	// inverts recency. A row is therefore exempt ONLY when its tag carries no
 	// `:YYYY.DDD.HHMM`, which is the fail-safe direction: `latest`, `dev`, and a bare ref are never
 	// reclaimed, while a `check-<bed>-<calver>` tag (datable by its LABEL position, not by
-	// ExtractCalVerTag) is likewise exempt. Surplus CalVer tag rows — the case retention.image'
-	// tag-ordinal half exists for — remain reclaimable, which is what keeps a content-stable
+	// ExtractCalVerTag) is likewise exempt. Surplus CalVer tag rows — the case the tag-ordinal half
+	// of `retention.image` exists for — remain reclaimable, which is what keeps a content-stable
 	// image's tag rows bounded (TestPruneImagesByRetention_SharedID).
 	if !c.OkTag {
 		return false // never remove a tag we cannot date by the ONE remaining datable key
@@ -991,11 +991,10 @@ func retentionRemovable(c imageTagInfo, rank, keepN int, floor kit.CalVer, floor
 // distinct images AND at most N tags of each. Both halves are load-bearing and each one alone
 // regresses the other:
 //
-//   - Ranking by TAG INDEX alone (the form this replaces) let ONE image wearing three tags consume
-//     the whole `retention.image: 3` budget, so the 2nd and 3rd DISTINCT images fell outside it and
-//     were pruned — measured live on `fedora-nonfree` (id e2efeb1c). Direction matters: that made
-//     retention keep FEWER distinct images, so it OVER-pruned within a managed family. It could
-//     never cause under-reclaim, and it is not an explanation for any observed disk shortfall.
+//   - Ranking by TAG INDEX alone lets ONE image wearing three tags consume the whole
+//     `retention.image: 3` budget, so the 2nd and 3rd DISTINCT images fall outside it and are
+//     pruned: retention keeps FEWER distinct images than its budget, an OVER-prune within a managed
+//     family. It never causes under-reclaim.
 //   - Ranking by IMAGE alone reclaims no tags at all: a content-stable image rebuilt many times
 //     wears every CalVer tag it ever had at imageRank 0, so its tag rows would grow without bound.
 //     TestPruneImagesByRetention_SharedID is that invariant, and it caught this exact regression

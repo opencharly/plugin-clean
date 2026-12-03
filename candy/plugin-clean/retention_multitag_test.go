@@ -8,10 +8,9 @@ import (
 
 // TestPruneImagesByRetention_MultiTagGroupSurvivesIntact is the discriminating guard for the
 // two-ordinal `retention.image` ranking: a group holding ONE image that wears several tags plus
-// DISTINCT siblings behind it is the only shape on which the two-ordinal ranking and the
-// pre-fix single tag-row ordinal choose differently. Every other shape — N distinct images
-// each wearing one tag — ranks identically under both, so no assertion over it can fail on
-// the pre-fix code.
+// DISTINCT siblings behind it is the only shape on which the two-ordinal ranking and a single
+// tag-row ordinal choose differently. Every other shape — N distinct images each wearing one tag —
+// ranks identically under both, so no assertion over it can tell them apart.
 //
 // PROVENANCE. The table below is not invented: it is the `fedora-nonfree` group as OBSERVED on
 // a live host on 2026-08-16 at 04:4xZ, post-prune (that store had been pruned at 06:18:45 local,
@@ -82,8 +81,8 @@ func TestPruneImagesByRetention_MultiTagGroupSurvivesIntact(t *testing.T) {
 		{ID: "8241fa641a54", Created: 1786818957, Labels: lbl(), Names: []string{rankTail}},
 		// The vacuity canary: the OLDEST distinct image, wearing a PLAIN CalVer tag. Rank 4 (past
 		// retention.image=3) AND datable AND unreferenced, so it must be selected — the one row here
-		// that fails if the fixture ever stops pruning at all. Added by this cutover because the
-		// observed rank-tail row above is now exempt; the four rows above stay frozen as observed.
+		// that fails if the fixture ever stops pruning at all. It exists because the bed-tagged
+		// rank-tail row above is exempt; the four rows above are a real store's shape.
 		{ID: "5c0a1b2d3e4f", Created: 1786818000, Labels: lbl(), Names: []string{
 			"ghcr.io/opencharly/fedora-nonfree:2026.227.0900"}},
 	}
@@ -105,7 +104,7 @@ func TestPruneImagesByRetention_MultiTagGroupSurvivesIntact(t *testing.T) {
 		if got[keep] {
 			t.Errorf("multi-tag image lost a tag it must keep: %s\n"+
 				"  all three tags of e91486ab32f7 are inside BOTH ordinals at retention.image=3;\n"+
-				"  selecting one is the pre-fix tag-row ranking", keep)
+				"  selecting one is a single tag-row ranking", keep)
 		}
 	}
 

@@ -56,24 +56,24 @@ plugin-clean:
 
             This plugin OWNS the SHARED retention ENGINE too (retention.go:
             pruneImagesByRetention / pruneCheckRuns / pruneBuildCandyDirs / invalidateImageTags /
-            pruneDeepDanglingImages + the charly-labeled image-tag CalVer/label inventory) — K1-alpha
-            core-minimization relocated it here from charly/retention.go, since it has ZERO
-            core-only dependencies (kit.CalVer/kit.ParseCalVer/kit.ListLocalImages/kit.BuildActivityDir
-            are all sdk-portable). Image-tag retention orders by CREATION TIME — the only recency
+            pruneDeepDanglingImages + the charly-labeled image-tag CalVer/label inventory), built on
+            sdk-portable primitives only (kit.CalVer/kit.ParseCalVer/kit.ListLocalImages/
+            kit.BuildActivityDir). Image-tag retention orders by CREATION TIME — the only recency
             key total over the tags charly mints — with the build-tag CalVer as the tiebreak, and
             budgets two ordinals per box (the newest N distinct IMAGES, a distinct image being a
             distinct content identity = the image-config digest the engine reports as the image ID,
             and at most N tags of each). The `ai.opencharly.version` label is DELIBERATELY NOT an
-            ordering key: the schema-versioning-removal cutover stopped emitting it, so ordering by
-            it ranked a pre-cutover labelled image ABOVE a newer unlabelled one — an inversion that
-            selected the newest image for removal (opencharly/plugin-clean#10). It survives only as
-            the `charly box list tags` version column, whose wire field the spec repo still defines;
-            the retention exemption (a tag whose `:YYYY.DDD.HHMM` cannot be read is never removed)
-            therefore guards on the build tag ALONE. `charly clean`'s own CLI calls the engine LOCALLY (no wire hop,
-            same package). The other three callers — `charly box build`'s post-build prune,
-            `charly box list tags`, and candy/plugin-check's post-run prune — reach it via
-            verb:retention (a spec.RetentionRequest → spec.RetentionReply Invoke), the SAME
-            peer pattern verb:credential/verb:gpu/verb:tunnel already use: every caller passes the
+            ordering key: charly writes no such label, and ordering by it would rank an older
+            labelled image ABOVE a newer unlabelled one, an inversion that selects the newest image
+            for removal. It appears only as the `charly box list tags` version column, whose wire
+            field the spec repo defines; the retention exemption (a tag whose `:YYYY.DDD.HHMM`
+            cannot be read is never removed) therefore guards on the build tag ALONE. `charly
+            clean`'s own CLI calls the engine LOCALLY (no wire hop, same package). Four peer
+            callers — `charly box build`'s post-build prune and `charly box list tags`
+            (candy/plugin-box), candy/plugin-check's post-run prune, and `charly vm build`'s
+            post-build prune (candy/plugin-vm) — reach it via verb:retention (a
+            spec.RetentionRequest → spec.RetentionReply Invoke over InvokeProvider), the SAME peer
+            pattern verb:credential/verb:gpu/verb:tunnel use: every caller passes the
             retention it read, and the engine never reads a document itself.
 
             What every pruning command keeps is the MACHINE's: the local document's
