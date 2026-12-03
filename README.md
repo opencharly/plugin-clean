@@ -19,8 +19,8 @@ post-run prune) reach the engine over `verb:retention`.
 ## The command
 
 - **default** — the charly-labeled dangling-image sweep.
-- **`--images`** — prune images by the retention policy (`keep_images`).
-- **`--check`** — prune `.check` runs (`keep_check_runs`).
+- **`--images`** — prune images by the retention policy (`retention.image`).
+- **`--check`** — prune `.check` runs (`retention.check_run`).
 - **`--cache`** — the CAS `ArtifactStore` GC, and the disposition of the two RETIRED store roots
   (`.local/share/charly/images` and `<cache>/images`). The legacy **data-root** image store is
   **ingested** into `<cache>/registry` — every entry, verified, before the source tree is removed —
@@ -78,7 +78,7 @@ systemd session to enumerate scopes in, and `--build-cache` declines
 
 ## Image-tag ordering
 
-`keep_images: N` budgets two ordinals — the newest N distinct IMAGES (a distinct
+`retention.image: N` budgets two ordinals — the newest N distinct IMAGES (a distinct
 image being a distinct content identity: the image-config digest the engine
 reports as the image ID) and at most N tags of each. Ordering is by CREATION
 TIME, the only recency key total over the tags charly mints (a `--tag` build

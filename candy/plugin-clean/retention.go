@@ -15,9 +15,9 @@ package clean
 // CLI-only category, so it travels as an explicit argument rather than on the shared wire request
 // (see retentionOutcome.Scopes).
 //
-// Retention fallback: when defaults.keep_images / keep_check_runs are absent from config,
-// the caller resolves 0 ("disabled") so third-party configs get no surprise pruning. The
-// repo's charly.yml opts in (keep_images: 3, keep_check_runs: 3). See /charly-core:clean.
+// Retention fallback: a count the local document's `section.operations.retention` does not set
+// disables that category (DESIGN D-STORE-16), so a machine gets no surprise pruning until it opts
+// in. See /charly-core:clean.
 
 import (
 	"encoding/json"
@@ -39,16 +39,36 @@ import (
 	"github.com/opencharly/spec/spec"
 )
 
+// effectiveRetention is what one run keeps: the caller's pre-resolved retention (the local
+// document's section.operations.retention), with a --keep override (> 0) replacing both counts.
+// The reply echoes it, so a caller reports the counts the engine actually applied.
+func effectiveRetention(req spec.RetentionRequest) *spec.Retention {
+	eff := &spec.Retention{}
+	if req.Retention != nil {
+		eff.Image, eff.CheckRun = req.Retention.Image, req.Retention.CheckRun
+	}
+	if req.Keep > 0 {
+		eff.Image, eff.CheckRun = new(req.Keep), new(req.Keep)
+	}
+	return eff
+}
+
+// retainedCount is one retention count; an absent count is 0, which disables the category.
+func retainedCount(n *int) int {
+	if n == nil {
+		return 0
+	}
+	return *n
+}
+
 // runRetention dispatches one verb:retention request to the requested category(ies) and
 // returns the reply. Mirrors the former charly/host_build_retention.go dispatch, plus the
 // new `list` (charly box list tags) and `build_prune` (the narrow post-build-only scope)
-// actions this relocation adds. req.KeepImages/req.KeepCheckRuns arrive PRE-RESOLVED (the
-// caller's defaults.keep_images/keep_check_runs, 0 = disabled) — this engine never reads
-// charly.yml itself, it only ever runs the podman/filesystem side of retention (R3: config
-// resolution stays with whoever can load the project — core call sites resolve in-process,
-// the plugin's own CLI + plugin-check's post-run hook + plugin-box's post-build prune resolve
-// it PLUGIN-SIDE via the shared sdk/loaderkit.ResolveRetentionDefaultsViaExecutor, K-wave 2
-// cone R6, the former "retention-defaults" HostBuild seam DELETED). It returns ONLY the wire
+// actions this relocation adds. req.Retention arrives PRE-RESOLVED: the caller's local document's
+// `section.operations.retention` (DESIGN D-STORE-16, read through kit.LocalRetention — the plugin's
+// own CLI, plugin-check's post-run hook, plugin-box's post-build prune and plugin-vm's post-build
+// prune all read that one section); an absent count disables its category. This engine never
+// reads a document itself, it only ever runs the podman/filesystem side of retention. It returns ONLY the wire
 // reply — a live-build skip signal is dropped here, because the shared wire type cannot carry it;
 // in-process callers that can REPORT a skip use runRetentionOutcome.
 func runRetention(req spec.RetentionRequest) spec.RetentionReply {
@@ -90,7 +110,7 @@ type retentionOutcome struct {
 	// scopes it stopped, or would stop under a dry run. It rides HERE, not on spec.RetentionReply,
 	// for the same reason the skip signals do: the reaper is a HOST-HYGIENE surface reached only by
 	// `charly clean`'s own CLI — no peer asks for it over verb:retention (a peer's post-build or
-	// post-run prune must never stop a scope) — and it needs neither the resolved keep-defaults nor
+	// post-run prune must never stop a scope) — and it needs neither the retention nor
 	// the container engine (see runRetentionOutcome's needsEngine: only the store-touching categories
 	// resolve one). Adding a field to the shared wire type to carry a reply no peer reads would be a
 	// cross-repo change for no consumer.
@@ -123,13 +143,13 @@ type retentionOutcome struct {
 	// It rides HERE, not on spec.RetentionReply, for the same reason the skip signals and the
 	// scopes do: the builder's persistent cache is a host-hygiene surface that only `charly
 	// clean`'s own CLI reaches — no peer asks for it over verb:retention, and it needs neither the
-	// resolved keep-defaults nor the container engine (see runRetentionOutcome's needsEngine).
+	// retention nor the container engine (see runRetentionOutcome's needsEngine).
 	BuildCache []buildCacheRootOutcome
 
 	// Exports is the `exports` category: the builder's leftover intermediate OCI export archives.
 	// It rides HERE, not on spec.RetentionReply, for the same reason the scopes and build-cache
 	// do: only `charly clean`'s own CLI reaches it, and it needs neither the resolved
-	// keep-defaults nor the container engine (see needsEngine below).
+	// retention nor the container engine (see needsEngine below).
 	Exports *exportSweepOutcome
 }
 
@@ -150,7 +170,7 @@ func runRetentionOutcome(req spec.RetentionRequest, plan cleanPlan, budget store
 	// them a hard ERROR on a host with no podman — including `charly clean --scopes`, i.e. the one
 	// category that matters most on a host whose engine is broken, since a hung build scope is a
 	// residue of a build that already failed. Both this file's and the candy description's "needs
-	// neither the engine binary nor the resolved keep-defaults" are therefore true by construction,
+	// neither the engine binary nor the retention" are therefore true by construction,
 	// not by assertion, and TestScopesOnlyRunNeedsNoEngine pins it.
 	// The `store` category needs the engine too: the container list IS one of its two state
 	// surfaces (D-STORE-7's keep set), so a host whose engine cannot be listed must refuse rather
@@ -182,16 +202,14 @@ func runRetentionOutcome(req spec.RetentionRequest, plan cleanPlan, budget store
 		return retentionOutcome{Reply: spec.RetentionReply{TagGroups: flattenTagGroups(groups)}}
 	}
 
-	keepImages, keepCheck := req.KeepImages, req.KeepCheckRuns
-	if req.Keep > 0 {
-		keepImages, keepCheck = req.Keep, req.Keep
-	}
+	retention := effectiveRetention(req)
+	keepImages, keepCheck := retainedCount(retention.Image), retainedCount(retention.CheckRun)
 
 	// build_prune: the narrow post-`charly box build` scope — tag retention + stale
 	// .build/_candy staging dirs ONLY, matching the historic pruneAfterBuild behavior
 	// exactly (never the fuller dangling-image/staging sweep the `images` category runs).
 	if req.BuildPrune {
-		reply := spec.RetentionReply{KeepImages: keepImages}
+		reply := spec.RetentionReply{Retention: retention}
 		refs, perr := pruneImagesByRetention(engineBin, keepImages, req.DryRun)
 		if perr != nil {
 			return retentionOutcome{Reply: spec.RetentionReply{Error: fmt.Sprintf("pruning images: %v", perr)}}
@@ -201,7 +219,7 @@ func runRetentionOutcome(req spec.RetentionRequest, plan cleanPlan, budget store
 		return retentionOutcome{Reply: reply}
 	}
 
-	out := retentionOutcome{Reply: spec.RetentionReply{KeepImages: keepImages, KeepCheckRuns: keepCheck}}
+	out := retentionOutcome{Reply: spec.RetentionReply{Retention: retention}}
 	reply := &out.Reply
 
 	if req.Images {
@@ -668,7 +686,7 @@ func imageInUse(im kit.LocalImageInfo, ids, refs map[string]bool) bool {
 // imageContentIdentity is the ONE identity key retention uses: the image's content identity —
 // the digest the engine reports as the image ID (see normImageID). It answers WHICH artifact a row
 // names, never WHICH one is newer: two rows sharing it are ONE artifact wearing two tags, so
-// `keep_images: N` budgets them once (retentionRanks).
+// `retention.image: N` budgets them once (retentionRanks).
 //
 // It replaces imageLabelCalVer, which read `ai.opencharly.version` as the retention ordering
 // PRIMARY KEY. That label is no longer emitted — the schema-versioning-removal cutover deleted the
@@ -721,7 +739,7 @@ type imageTagInfo struct {
 	// `check-<bed>-<calver>`, which parses as no CalVer at all. A group of bed-tagged images
 	// therefore had OkTag false for EVERY member, the sort's final comparator was false for every
 	// pair, and the surviving order was whatever `podman images` happened to emit — so
-	// keep_images: N kept an ARBITRARY N and could delete the newest build while keeping older
+	// retention.image: N kept an ARBITRARY N and could delete the newest build while keeping older
 	// ones. Unlike the resolver's wrong ANSWER, this destroys an artifact.
 	Created int64
 }
@@ -914,7 +932,7 @@ func defaultLiveBuildFloor() (floor kit.CalVer, floorOK bool, live int) {
 // the standing rules (keep every tag of the newest keepN DISTINCT images, never
 // remove an undatable tag, never an in-use one) plus the build-activity
 // protections. `rank` is the tag's DISTINCT-IMAGE rank within its box group —
-// not its index among tags: keep_images budgets IMAGES, and a tag is kept when
+// not its index among tags: retention.image budgets IMAGES, and a tag is kept when
 // the image it names is inside the budget, however many tags that image wears
 // (see imageRanksByDistinctID) — while ANY build
 // is live, (a) a tag at or above the oldest live build's generate CalVer may
@@ -938,7 +956,7 @@ func retentionRemovable(c imageTagInfo, rank, keepN int, floor kit.CalVer, floor
 	// opencharly/plugin-clean#10. A row is therefore exempt ONLY when its tag carries no
 	// `:YYYY.DDD.HHMM`, which is the fail-safe direction: `latest`, `dev`, and a bare ref are never
 	// reclaimed, while a `check-<bed>-<calver>` tag (datable by its LABEL position, not by
-	// ExtractCalVerTag) is likewise exempt. Surplus CalVer tag rows — the case keep_images'
+	// ExtractCalVerTag) is likewise exempt. Surplus CalVer tag rows — the case retention.image'
 	// tag-ordinal half exists for — remain reclaimable, which is what keeps a content-stable
 	// image's tag rows bounded (TestPruneImagesByRetention_SharedID).
 	if !c.OkTag {
@@ -961,7 +979,7 @@ func retentionRemovable(c imageTagInfo, rank, keepN int, floor kit.CalVer, floor
 	return true
 }
 
-// retentionRanks maps each tag in a newest-first box group onto the TWO ordinals `keep_images: N`
+// retentionRanks maps each tag in a newest-first box group onto the TWO ordinals `retention.image: N`
 // budgets, because one number alone cannot express what retention has to protect:
 //
 //   - imageRank — the rank of the DISTINCT IMAGE the tag names, where a distinct image is a
@@ -969,12 +987,12 @@ func retentionRemovable(c imageTagInfo, rank, keepN int, floor kit.CalVer, floor
 //     newest image ranks 0, every tag of the next distinct image ranks 1, and so on.
 //   - tagOrd — the tag's ordinal WITHIN its own image, newest first.
 //
-// A tag survives when BOTH are inside the budget, i.e. `keep_images: N` keeps the newest N
+// A tag survives when BOTH are inside the budget, i.e. `retention.image: N` keeps the newest N
 // distinct images AND at most N tags of each. Both halves are load-bearing and each one alone
 // regresses the other:
 //
 //   - Ranking by TAG INDEX alone (the form this replaces) let ONE image wearing three tags consume
-//     the whole `keep_images: 3` budget, so the 2nd and 3rd DISTINCT images fell outside it and
+//     the whole `retention.image: 3` budget, so the 2nd and 3rd DISTINCT images fell outside it and
 //     were pruned — measured live on `fedora-nonfree` (id e2efeb1c). Direction matters: that made
 //     retention keep FEWER distinct images, so it OVER-pruned within a managed family. It could
 //     never cause under-reclaim, and it is not an explanation for any observed disk shortfall.

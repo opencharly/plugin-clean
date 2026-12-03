@@ -7,7 +7,7 @@ import (
 )
 
 // TestPruneImagesByRetention_MultiTagGroupSurvivesIntact is the discriminating guard for the
-// two-ordinal `keep_images` ranking: a group holding ONE image that wears several tags plus
+// two-ordinal `retention.image` ranking: a group holding ONE image that wears several tags plus
 // DISTINCT siblings behind it is the only shape on which the two-ordinal ranking and the
 // pre-fix single tag-row ordinal choose differently. Every other shape — N distinct images
 // each wearing one tag — ranks identically under both, so no assertion over it can fail on
@@ -70,7 +70,7 @@ func TestPruneImagesByRetention_MultiTagGroupSurvivesIntact(t *testing.T) {
 			"ghcr.io/opencharly/fedora-nonfree:check-pod-2026.228.0319"}},
 		{ID: "d39f559add13", Created: 1786850024, Labels: lbl(), Names: []string{
 			"ghcr.io/opencharly/fedora-nonfree:check-pod-overlay-2026.228.0312"}},
-		// The multi-tag image: rank 2 of 4, inside a keep_images: 3 budget, wearing three tags
+		// The multi-tag image: rank 2 of 4, inside a retention.image: 3 budget, wearing three tags
 		// whose own ordinals (0,1,2) are all inside the budget too. BOTH ordinals inside => all
 		// three survive. The pre-fix ranking counted TAG ROWS, so these sat at rows 2,3,4 and the
 		// last two fell outside the budget.
@@ -81,7 +81,7 @@ func TestPruneImagesByRetention_MultiTagGroupSurvivesIntact(t *testing.T) {
 		// below, never silently dropped from the fixture.
 		{ID: "8241fa641a54", Created: 1786818957, Labels: lbl(), Names: []string{rankTail}},
 		// The vacuity canary: the OLDEST distinct image, wearing a PLAIN CalVer tag. Rank 4 (past
-		// keep_images=3) AND datable AND unreferenced, so it must be selected — the one row here
+		// retention.image=3) AND datable AND unreferenced, so it must be selected — the one row here
 		// that fails if the fixture ever stops pruning at all. Added by this cutover because the
 		// observed rank-tail row above is now exempt; the four rows above stay frozen as observed.
 		{ID: "5c0a1b2d3e4f", Created: 1786818000, Labels: lbl(), Names: []string{
@@ -104,7 +104,7 @@ func TestPruneImagesByRetention_MultiTagGroupSurvivesIntact(t *testing.T) {
 	for _, keep := range []string{multiTagA, multiTagB, multiTagC} {
 		if got[keep] {
 			t.Errorf("multi-tag image lost a tag it must keep: %s\n"+
-				"  all three tags of e91486ab32f7 are inside BOTH ordinals at keep_images=3;\n"+
+				"  all three tags of e91486ab32f7 are inside BOTH ordinals at retention.image=3;\n"+
 				"  selecting one is the pre-fix tag-row ranking", keep)
 		}
 	}
@@ -124,7 +124,7 @@ func TestPruneImagesByRetention_MultiTagGroupSurvivesIntact(t *testing.T) {
 	// would otherwise let the assertions above pass for the wrong reason.
 	if !got[plainCanary] {
 		t.Errorf("the distinct sibling past the budget was NOT selected: %s\n"+
-			"  it is rank 4 at keep_images=3 (the oldest of the five rows), datable by its plain\n"+
+			"  it is rank 4 at retention.image=3 (the oldest of the five rows), datable by its plain\n"+
 			"  CalVer tag, and unreferenced; if it stops being selected — while the exempt\n"+
 			"  bed-tagged sibling above stays unselected — the assertions above pass vacuously",
 			plainCanary)
@@ -156,7 +156,7 @@ func TestRetentionUndatableGuardUsesTheOneLiveKey(t *testing.T) {
 	}
 
 	// One image, five undatable `:latest`-style tags, so tag ordinals 3 and 4 fall outside
-	// keep_images=3. The ONLY difference between the two cases is the version label.
+	// retention.image=3. The ONLY difference between the two cases is the version label.
 	names := []string{"ghcr/x:latest", "ghcr/x:dev", "ghcr/x:stable", "ghcr/x:edge", "ghcr/x:main"}
 	run := func(labels map[string]string) []string {
 		rows := make([]kit.LocalImageInfo, len(names))
@@ -196,6 +196,6 @@ func TestRetentionUndatableGuardUsesTheOneLiveKey(t *testing.T) {
 		t.Fatalf("prune: %v", err)
 	}
 	if len(got) == 0 {
-		t.Errorf("datable surplus tags past keep_images=1 must still be reclaimable — got none")
+		t.Errorf("datable surplus tags past retention.image=1 must still be reclaimable — got none")
 	}
 }

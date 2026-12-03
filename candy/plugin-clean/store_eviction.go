@@ -7,9 +7,9 @@ package clean
 //	D-STORE-7  `charly clean` keeps what state references and evicts the rest within a size
 //	           budget; locks die with their holder.
 //
-// # Why this is not `keep_images`
+// # Why this is not `retention.image`
 //
-// `keep_images` counts TAG ROWS in the ENGINE's storage: it groups engine images by their
+// `retention.image` counts TAG ROWS in the ENGINE's storage: it groups engine images by their
 // `ai.opencharly.box` label and keeps the newest N. The charly image store (the `registry`
 // named store, opencharly/sdk#556) is a different surface with a different shape: one ENTRY per
 // build, keyed by the artifact's digest, never replaced by a rebuild. Nothing counted those

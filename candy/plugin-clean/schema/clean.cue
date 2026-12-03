@@ -88,12 +88,12 @@
 	categories: [
 		{
 			flag: "images"
-			contract: "Only image-tag retention: prune each box's image tags to the project's keep_images (the newest N distinct images, at most N tags of each), then the charly-labeled dangling-image sweep and the dead buildah staging sweep"
+			contract: "Only image-tag retention: prune each box's image tags to the local document's retention.image (the newest N distinct images, at most N tags of each), then the charly-labeled dangling-image sweep and the dead buildah staging sweep"
 			bare: true
 		},
 		{
 			flag: "check"
-			contract: "Only check-run retention: trim each .check/<bed> run dir to the project's keep_check_runs; NOTES.md is always preserved"
+			contract: "Only check-run retention: trim each .check/<bed> run dir to the local document's retention.check_run; NOTES.md is always preserved"
 			bare: true
 		},
 		{

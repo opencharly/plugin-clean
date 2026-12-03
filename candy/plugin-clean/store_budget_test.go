@@ -173,7 +173,8 @@ func TestReportNamesThePluginDefault(t *testing.T) {
 
 // TestUserStoreBudgetRequiresCompiledInPlacement: the configuration is read over the reverse channel,
 // so the out-of-process CLI must REFUSE rather than report a ceiling it never read — the live arm of
-// this file's rule, and the same placement constraint the keep-default categories already carry.
+// this file's rule. (The retention categories carry no such constraint: they read the local
+// document's file directly.)
 func TestUserStoreBudgetRequiresCompiledInPlacement(t *testing.T) {
 	_, _, err := loadUserStoreBudget(context.Background(), nil)
 	if err == nil {
