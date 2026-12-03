@@ -7,7 +7,7 @@ engine as `verb:retention`.
 The plugin owns the flag grammar, the category orchestration, the report output,
 AND the retention engine itself (`retention.go`). Peer plugins
 (`candy/plugin-box`'s post-build prune / `box list tags`, `candy/plugin-check`'s
-post-run prune) reach the engine over `verb:retention`.
+post-run prune, `candy/plugin-vm`'s post-build prune) reach the engine over `verb:retention`.
 
 ## What it provides
 

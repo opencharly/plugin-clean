@@ -12,15 +12,16 @@ import (
 
 // provider.go — the Invoke surface for BOTH capabilities this plugin serves: the COMPILED-IN
 // command:clean CLI placement, and verb:retention — the peer entry point into the
-// retention ENGINE (retention.go) this plugin now OWNS (K1-alpha core-minimization relocation,
-// mirroring verb:credential/verb:gpu/verb:tunnel). The host's command dispatch
+// retention ENGINE (retention.go) this plugin OWNS (the same shape as
+// verb:credential/verb:gpu/verb:tunnel). The host's command dispatch
 // (provider_command_external.go dispatchInProcCommand) invokes command:clean in-process with the
 // pass-through args + the threaded in-proc reverse channel (which `--store` reads the user
 // configuration over; the retention counts come from the local document's section, a file read).
-// verb:retention is invoked directly by peer
-// plugins (candy/plugin-box's post-build prune + `box list tags`, candy/plugin-check's post-run
-// prune, all over InvokeProvider — NO core adapter remains, charly/retention_plugin.go is
-// DELETED, #118) with an ALREADY-RESOLVED spec.RetentionRequest — no reverse channel needed for
+// verb:retention is invoked directly by peer plugins — candy/plugin-box's post-build prune
+// (pruneAfterBuild) and `box list tags` (listImageTags),
+// candy/plugin-check's post-run prune (hostRetention) and candy/plugin-vm's post-build prune
+// (pruneAfterVmBuild), all over InvokeProvider, with no core adapter —
+// with an ALREADY-RESOLVED spec.RetentionRequest — no reverse channel needed for
 // that leg, so it works whether clean is compiled-in or (in principle) out-of-process.
 
 type provider struct{ pb.UnimplementedProviderServer }
@@ -28,8 +29,7 @@ type provider struct{ pb.UnimplementedProviderServer }
 // Invoke dispatches by the requested word: "clean" (command:clean, OpRun, pass-through CLI args)
 // or "retention" (verb:retention, OpRun, a spec.RetentionRequest) — RETURNS the error for
 // command:clean so a non-zero exit propagates; verb:retention never errors the RPC itself, it
-// reports failure via spec.RetentionReply.Error (matching the former host_build_retention.go
-// HostBuild-handler contract every caller already decodes).
+// reports failure via spec.RetentionReply.Error, the contract every caller decodes.
 func (provider) Invoke(ctx context.Context, req *pb.InvokeRequest) (*pb.InvokeReply, error) {
 	if req.GetOp() != sdk.OpRun {
 		return nil, fmt.Errorf("plugin-clean: unsupported op %q (want %q)", req.GetOp(), sdk.OpRun)

@@ -1,15 +1,15 @@
-// Package clean is the charly plugin OWNING the externalized `charly clean` command — the
-// build-artifact retention/prune surface — AND (K1-alpha core-minimization) the SHARED retention
+// Package clean is the charly plugin OWNING the `charly clean` command — the
+// build-artifact retention/prune surface — AND the SHARED retention
 // ENGINE itself (retention.go: image-tag / build-candy / check-run pruning + the --deep store-wide
 // dangling-image purge + the charly-labeled image-tag inventory). The plugin owns the flag
 // grammar, the category orchestration, the output, AND the engine. What it keeps is the local
 // document's `section.operations.retention` (DESIGN D-STORE-16), read through kit.LocalRetention.
 //
 // Two capabilities: command:clean (the CLI) and verb:retention (the engine, invoked by peer
-// plugins — candy/plugin-box's `box list tags`/post-build prune (listImageTags/pruneAfterBuild,
-// #118) and candy/plugin-check's post-run prune — over InvokeProvider, the SAME peer-dispatch
-// pattern verb:credential/verb:gpu/verb:tunnel use; NO core adapter remains (charly/
-// retention_plugin.go, the former core-side listCharlyImageTags caller, is DELETED). clean is
+// plugins — candy/plugin-box's post-build prune (pruneAfterBuild) and `box list tags` (listImageTags),
+// candy/plugin-check's post-run prune (hostRetention) and candy/plugin-vm's post-build prune
+// (pruneAfterVmBuild) — over InvokeProvider, the SAME peer-dispatch pattern
+// verb:credential/verb:gpu/verb:tunnel use; no core adapter exists). clean is
 // COMPILED-IN (charly.yml compiled_plugins): command:clean's Invoke(OpRun)
 // (provider.go) runs in charly's process and gets the in-proc reverse channel that
 // dispatchInProcCommand threads (Seam A), which `--store` needs to read the user configuration. The

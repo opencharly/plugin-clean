@@ -14,11 +14,10 @@ import (
 )
 
 // command.go — the externalized `charly clean` command. The plugin OWNS the flag grammar, the
-// category orchestration, the output, AND (K1-alpha core-minimization) the SHARED retention
-// ENGINE itself (retention.go — image-tag / build-candy / check-run pruning + the --deep
-// store-wide dangling-image purge, also called by `charly box build` / `charly check run` /
-// `charly box list tags` via verb:retention, the peer-adapter pattern verb:credential/verb:gpu/
-// verb:tunnel already use). The engine runs LOCALLY here — no wire hop for the plugin's own CLI.
+// category orchestration, the output, AND the SHARED retention ENGINE itself (retention.go —
+// image-tag / build-candy / check-run pruning + the --deep store-wide dangling-image purge, also
+// called by `charly box build`, `charly box list tags`, `charly check run` and `charly vm build`
+// via verb:retention, the peer pattern verb:credential/verb:gpu/verb:tunnel use). The engine runs LOCALLY here — no wire hop for the plugin's own CLI.
 // What it keeps is the MACHINE's: the local document's `section.operations.retention` (DESIGN
 // D-STORE-16), read through kit.LocalRetention — a file read, so it needs no reverse channel and
 // works in either placement. No hidden core-command forward.

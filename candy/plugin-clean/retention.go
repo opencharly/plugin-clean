@@ -2,13 +2,12 @@ package clean
 
 // retention.go — the SHARED retention ENGINE (image-tag / build-candy / check-run pruning +
 // the --deep store-wide dangling-image purge + the charly-labeled image-tag inventory).
-// Relocated from charly/retention.go (K1-alpha core-minimization): this candy is the ONE
-// owner now. `charly clean`'s own CLI (command.go) calls runRetention directly — no wire
-// hop, same package. The remaining callers — candy/plugin-box's post-build prune
-// (pruneAfterBuild) and `box list tags` (listImageTags), and the check harness's post-run
-// prune — are all PEER PLUGINS reaching it via verb:retention over InvokeProvider, the same
-// peer-dispatch pattern verb:credential/verb:gpu/verb:tunnel use; NO core adapter remains
-// (charly/retention_plugin.go, the former core-side caller, is DELETED — #118).
+// This candy is its ONE owner. `charly clean`'s own CLI (command.go) calls runRetention
+// directly — no wire hop, same package. The other callers — candy/plugin-box's post-build prune (pruneAfterBuild) and `box list tags` (listImageTags),
+// candy/plugin-check's post-run prune (hostRetention) and candy/plugin-vm's post-build prune
+// (pruneAfterVmBuild) — are
+// PEER PLUGINS reaching it via verb:retention over InvokeProvider, the same peer-dispatch pattern
+// verb:credential/verb:gpu/verb:tunnel use; no core adapter exists.
 //
 // runRetention — the verb:retention entry the peers call — runs every category EXCEPT `scopes`;
 // a peer's post-build/post-run prune has no business stopping a host systemd scope. `scopes` is a
@@ -83,8 +82,8 @@ func runRetention(req spec.RetentionRequest) spec.RetentionReply {
 // signals, one per guarded sweep. spec.RetentionReply is the CUE-generated SHARED wire type and
 // has no field for "a guarded sweep declined", so the signals travel BESIDE it here: the
 // plugin's own CLI (command.go) prints them, and runRetention — the verb:retention entry point
-// peer plugins call — drops them. Carrying them across the wire to those peer callers (plugin-box's
-// post-build prune, plugin-check's post-run prune) needs a new field on the shared
+// peer plugins call — drops them. Carrying them across the wire to those peer callers (plugin-box,
+// plugin-check, plugin-vm) needs a new field on the shared
 // #RetentionReply schema in opencharly/spec plus a pin bump: a cross-repo change, deliberately
 // not guessed at here.
 type retentionOutcome struct {
