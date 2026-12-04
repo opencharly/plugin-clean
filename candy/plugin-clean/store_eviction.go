@@ -380,31 +380,13 @@ func planStoreEviction(entries []storekit.Entry, res storeRefResolver, inv store
 	// entry count.
 	keepByRef := map[string]string{} // normalised ref -> digest the store resolves it to
 	for _, e := range entries {
-		ref := e.Annotations[storekit.AnnotationImageName]
-		if ref == "" {
-			continue
+		// EVERY reference the entry answers for: identical content added under several tags is
+		// one entry, and state may name any of them.
+		for _, ref := range storekit.ImageReferences(e) {
+			if err := resolveKeptReference(ref, res, inv, keepByRef); err != nil {
+				return nil, err
+			}
 		}
-		norm, _ := normImageRef(ref)
-		// Only an EXACT (tagged) match is resolved through the store, because only a name WITH a
-		// tag denotes one artifact. A bare-repository reference is decided in the classification
-		// loop below, where it keeps EVERY tag of the repository — resolving it here would ask the
-		// store "which build does `vision-gate` mean", and the store would answer for one entry
-		// while the state meant the repository.
-		source, named := inv.refs[norm]
-		if !named {
-			continue
-		}
-		if _, done := keepByRef[norm]; done {
-			continue
-		}
-		dgst, ok, lerr := res.Lookup(ref)
-		if lerr != nil {
-			return nil, fmt.Errorf("the state names %s (from %s) and the store cannot resolve it: %w", ref, source, lerr)
-		}
-		if !ok {
-			return nil, fmt.Errorf("the state names %s (from %s) but the store's index cannot resolve it — the index and the entries disagree, so no entry may be evicted", ref, source)
-		}
-		keepByRef[norm] = dgst
 	}
 
 	out := make([]storeEntryDecision, 0, len(entries))
@@ -414,21 +396,57 @@ func planStoreEviction(entries []storekit.Entry, res storeRefResolver, inv store
 			Ref:     e.Annotations[storekit.AnnotationImageName],
 			Created: e.Annotations[storekit.AnnotationCreated],
 		}
-		source, byDigest := inv.digests[normImageID(e.Key)]
-		norm, _ := normImageRef(d.Ref)
-		resolved, byRef := keepByRef[norm]
-		switch {
-		case byDigest:
+		if source, byDigest := inv.digests[normImageID(e.Key)]; byDigest {
 			// The state names this artifact's CONTENT ADDRESS — a container created from it, or a
 			// project pin. Nothing about the reference matters: the bytes are what is live.
 			d.Keep = true
 			d.Reason = fmt.Sprintf("referenced by %s (its own content address %s)", source, shortDigest(e.Key))
-		case d.Ref == "":
-			// An entry with no reference annotation cannot be matched to state at all. Keeping it is
-			// the only verdict that cannot be wrong.
-			d.Keep = true
-			d.Reason = fmt.Sprintf("no %s annotation: unclassifiable, so kept", storekit.AnnotationImageName)
-		case inv.repos[repoOf(norm)] != "":
+		} else {
+			d.Keep, d.Reason = classifyByReference(storekit.ImageReferences(e), e.Key, keepByRef, inv)
+		}
+		out = append(out, d)
+	}
+	return out, nil
+}
+
+// resolveKeptReference resolves ONE reference the state names through the store, into keepByRef.
+func resolveKeptReference(ref string, res storeRefResolver, inv storeStateInventory, keepByRef map[string]string) error {
+	norm, _ := normImageRef(ref)
+	// Only an EXACT (tagged) match is resolved through the store, because only a name WITH a
+	// tag denotes one artifact. A bare-repository reference is decided in the classification
+	// loop below, where it keeps EVERY tag of the repository — resolving it here would ask the
+	// store "which build does `vision-gate` mean", and the store would answer for one entry
+	// while the state meant the repository.
+	source, named := inv.refs[norm]
+	if !named {
+		return nil
+	}
+	if _, done := keepByRef[norm]; done {
+		return nil
+	}
+	dgst, ok, lerr := res.Lookup(ref)
+	if lerr != nil {
+		return fmt.Errorf("the state names %s (from %s) and the store cannot resolve it: %w", ref, source, lerr)
+	}
+	if !ok {
+		return fmt.Errorf("the state names %s (from %s) but the store's index cannot resolve it — the index and the entries disagree, so no entry may be evicted", ref, source)
+	}
+	keepByRef[norm] = dgst
+	return nil
+}
+
+// classifyByReference decides an entry the state does not name by content address, from EVERY
+// reference it answers for: it is kept when ANY reference keeps it, and only when none does is it
+// superseded or unreferenced. The reason names the reference that decided.
+func classifyByReference(refs []string, key string, keepByRef map[string]string, inv storeStateInventory) (bool, string) {
+	if len(refs) == 0 {
+		// An entry with no reference annotation cannot be matched to state at all. Keeping it is
+		// the only verdict that cannot be wrong.
+		return true, fmt.Sprintf("no %s annotation: unclassifiable, so kept", storekit.AnnotationImageName)
+	}
+	for _, ref := range refs {
+		norm, _ := normImageRef(ref)
+		if src := inv.repos[repoOf(norm)]; src != "" {
 			// THE BARE-REPOSITORY CASE, and it is checked BEFORE the exact one on purpose: a state
 			// record naming `vision-gate` (a quadlet, a digest-only reference folded to a bare
 			// repository) names the REPOSITORY, not one build of it, so every tag under it is kept.
@@ -437,21 +455,22 @@ func planStoreEviction(entries []storekit.Entry, res storeRefResolver, inv store
 			// do. The price is that a bare reference also protects superseded rebuilds; that is the
 			// conservative direction and it is the direction the inventory's own `repos` doc
 			// promises.
-			d.Keep = true
-			d.Reason = fmt.Sprintf("referenced by %s: the state names the repository %q, so every tag of it is kept", inv.repos[repoOf(norm)], repoOf(norm))
-		case byRef && resolved == e.Key:
-			d.Keep = true
-			d.Reason = fmt.Sprintf("referenced by %s: %s resolves here", inv.sourceOf(norm), d.Ref)
-		case byRef:
-			d.Keep = false
-			d.Reason = fmt.Sprintf("superseded: %s is referenced by %s and the store resolves it to %s", d.Ref, inv.sourceOf(norm), shortDigest(resolved))
-		default:
-			d.Keep = false
-			d.Reason = fmt.Sprintf("unreferenced: no state surface names %s (or its content address)", refOrDigest(d.Ref, e.Key))
+			return true, fmt.Sprintf("referenced by %s: the state names the repository %q, so every tag of it is kept", src, repoOf(norm))
 		}
-		out = append(out, d)
 	}
-	return out, nil
+	for _, ref := range refs {
+		norm, _ := normImageRef(ref)
+		if resolved, byRef := keepByRef[norm]; byRef && resolved == key {
+			return true, fmt.Sprintf("referenced by %s: %s resolves here", inv.sourceOf(norm), ref)
+		}
+	}
+	for _, ref := range refs {
+		norm, _ := normImageRef(ref)
+		if resolved, byRef := keepByRef[norm]; byRef {
+			return false, fmt.Sprintf("superseded: %s is referenced by %s and the store resolves it to %s", ref, inv.sourceOf(norm), shortDigest(resolved))
+		}
+	}
+	return false, fmt.Sprintf("unreferenced: no state surface names %s (or its content address)", refOrDigest(strings.Join(refs, ", "), key))
 }
 
 // sourceOf names the surface that referenced a normalised reference.

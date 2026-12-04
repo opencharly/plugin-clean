@@ -200,9 +200,12 @@ Each state reference is resolved to an entry through **`ImageStore.Lookup`** —
 the store keys on the artifact's DIGEST. That resolution is also what makes a *superseded rebuild of
 a referenced tag* reclaimable: when the engine still runs `vision-gate` and the store holds five
 entries under that annotation, the name resolves to the newest and the four older ones are evicted
-with the reason `superseded: … the store resolves it to <digest>`. An entry whose own content
-address (digest) a container or a pin names is kept outright. An entry carrying no
-`io.containerd.image.name` annotation is kept as `unclassifiable`, because the only verdict that
+with the reason `superseded: … the store resolves it to <digest>`. One entry can answer for SEVERAL
+references: identical content built under different tags is one content-keyed entry carrying every
+reference it was added under (`storekit.ImageReferences`), so the sweep resolves each of them and
+keeps the entry when ANY of them keeps it, naming that reference in the reason. An entry whose own content
+address (digest) a container or a pin names is kept outright. An entry carrying no reference
+at all is kept as `unclassifiable`, because the only verdict that
 cannot be wrong is to leave it.
 
 **It refuses rather than assume.** An unreadable state surface is NOT an empty one: "nothing is

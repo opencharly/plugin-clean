@@ -3,7 +3,7 @@ module github.com/opencharly/plugin-clean/candy/plugin-clean
 go 1.26.8
 
 require (
-	github.com/opencharly/sdk v0.2026337.1320
+	github.com/opencharly/sdk v0.2026338.2109
 	gopkg.in/yaml.v3 v3.0.1
 )
 

@@ -34,6 +34,14 @@ import (
 // reference the build was asked for.
 func putImageEntry(t *testing.T, cacheRoot, ref, created, layer string) (key string, blobs []string) {
 	t.Helper()
+	return putImageEntryAs(t, cacheRoot, ref, created, layer)
+}
+
+// putImageEntryAs is putImageEntry for an entry whose content was ALSO added under further
+// references (storekit.AnnotationImageReferences): identical content built under several tags is
+// one entry that answers for all of them. ref is the latest Add's name.
+func putImageEntryAs(t *testing.T, cacheRoot, ref, created, layer string, aliases ...string) (key string, blobs []string) {
+	t.Helper()
 	s := storekit.OpenStoreDir(filepath.Join(cacheRoot, storekit.ImageStoreName))
 	if err := s.EnsureLayout(); err != nil {
 		t.Fatalf("EnsureLayout: %v", err)
@@ -88,8 +96,9 @@ func putImageEntry(t *testing.T, cacheRoot, ref, created, layer string) (key str
 		MediaType: storekit.MediaTypeOCIIndex,
 		Payload:   indexDigest,
 		Annotations: map[string]string{
-			storekit.AnnotationImageName: ref,
-			storekit.AnnotationCreated:   created,
+			storekit.AnnotationImageName:       ref,
+			storekit.AnnotationImageReferences: strings.Join(append(append([]string{}, aliases...), ref), "\n"),
+			storekit.AnnotationCreated:         created,
 		},
 	})
 	if err != nil {
@@ -351,6 +360,35 @@ func TestStoreSweepEvictsASupersededRebuildOfAReferencedRef(t *testing.T) {
 	}
 	if !strings.Contains(out.evicted()[0].Reason, "superseded") {
 		t.Fatalf("reason = %q, want it to say the entry was superseded", out.evicted()[0].Reason)
+	}
+}
+
+// TestStoreSweepKeepsAnEntryReferencedByAnyOfItsReferences: identical content added under two
+// references is ONE entry carrying both, and a state surface that names the OTHER reference (not
+// the latest Add's name) keeps the entry, with that reference named in the reason.
+func TestStoreSweepKeepsAnEntryReferencedByAnyOfItsReferences(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("CHARLY_CACHE_DIR", root)
+	seamNoLiveBuild(t)
+
+	const latest = "ghcr.io/opencharly/fedora:check-tunnel-pod-2026.338.1620"
+	const deployed = "ghcr.io/opencharly/fedora:2026.338.1620"
+	key, _ := putImageEntryAs(t, root, latest, "2026-12-04T16:20:55Z", "identical layer", deployed)
+
+	units := t.TempDir()
+	quadletUnit(t, units, "fedora", deployed)
+	seamQuadlets(t, units)
+	seamEngine(t, nil, nil, nil)
+
+	out, err := runStoreSweep("podman", false, storeBudget{Bytes: 1 << 40, Source: storeBudgetSourceDefault})
+	if err != nil {
+		t.Fatalf("runStoreSweep: %v", err)
+	}
+	if out.Evicted != 0 || len(out.kept()) != 1 || out.kept()[0].Key != key {
+		t.Fatalf("kept=%+v evicted=%+v, want the entry kept: the quadlet names %s, one of its references", out.kept(), out.evicted(), deployed)
+	}
+	if !strings.Contains(out.kept()[0].Reason, deployed) {
+		t.Fatalf("reason = %q, want it to name the reference that kept the entry (%s)", out.kept()[0].Reason, deployed)
 	}
 }
 
