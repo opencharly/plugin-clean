@@ -29,7 +29,7 @@ package clean
 //	   truth a deploy actually runs, and the surface `charly status --json` publishes as
 //	   `image_ref`. Read through `listContainerImageRefs`, the SAME collector the dangling-image
 //	   sweep has always used (R2: one reader).
-//	2. THE QUADLET UNITS (`deploykit.QuadletDir()`, `charly-*.container`, `Image=`). A deploy that
+//	2. THE QUADLET UNITS (`kit.QuadletDir()`, `charly-*.container`, `Image=`). A deploy that
 //	   is ENABLED but whose container does not (yet) exist has no engine row at all, so the unit
 //	   file charly wrote is the only record of the image it will start. This is the surface
 //	   `charly status --all` synthesises its `enabled` rows from, and it is read here directly
@@ -68,14 +68,14 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/opencharly/sdk/deploykit"
+	"github.com/opencharly/sdk/kit"
 	"github.com/opencharly/sdk/storekit"
 )
 
 // quadletDir resolves the user-level quadlet directory. A package-level var for the same reason
 // `resolveEngine` / `listContainerImageRefs` are: a test proves the refusal path and the keep set
 // against an injected tree, and nothing outside its temporary directory (D-STORE-8).
-var quadletDir = deploykit.QuadletDir
+var quadletDir = kit.QuadletDir
 
 // storeRefResolver is the store's own reference → digest resolution (`ImageStore.Lookup`).
 type storeRefResolver interface {
