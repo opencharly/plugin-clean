@@ -42,7 +42,7 @@ func NewProvider() pb.ProviderServer { return &provider{} }
 // with this plugin's OWN self-contained CUE schema (schema/clean.cue) served over Describe. There
 // is NO schema-less plugin: the schema is the uniform surface every plugin presents.
 func NewMeta() pb.PluginMetaServer {
-	return sdk.NewMeta("2026.181.0001",
+	return sdk.NewMeta(
 		[]sdk.ProvidedCapability{
 			{Class: "command", Word: "clean"},
 			{Class: "verb", Word: "retention"},
