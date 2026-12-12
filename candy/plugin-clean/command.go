@@ -160,6 +160,17 @@ func runCleanCLI(ctx context.Context, exec *sdk.Executor, args []string) error {
 			return rerr
 		}
 	}
+	if plan.volumes {
+		engineBin, err := resolveEngine()
+		if err != nil {
+			return err
+		}
+		root, vols, err := unrecordedVolumes(engineBin)
+		if err != nil {
+			return err
+		}
+		fmt.Print(strings.Join(volumeLines(root, vols), ""))
+	}
 	return nil
 }
 
