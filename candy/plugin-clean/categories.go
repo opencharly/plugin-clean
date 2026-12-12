@@ -180,12 +180,13 @@ type cleanPlan struct {
 	buildCache bool
 	store      bool
 	exports    bool
+	volumes    bool
 }
 
 // any reports whether the plan runs at least one category — the guard that decides whether the
 // engine is entered at all.
 func (p cleanPlan) any() bool {
-	return p.images || p.check || p.deep || p.cache || p.scopes || p.buildCache || p.store || p.exports
+	return p.images || p.check || p.deep || p.cache || p.scopes || p.buildCache || p.store || p.exports || p.volumes
 }
 
 // categoryPlanFields binds each DECLARED category flag to the cleanPlan field that carries it. It
@@ -201,6 +202,7 @@ var categoryPlanFields = map[string]func(*cleanPlan) *bool{
 	"build-cache": func(p *cleanPlan) *bool { return &p.buildCache },
 	"store":       func(p *cleanPlan) *bool { return &p.store },
 	"exports":     func(p *cleanPlan) *bool { return &p.exports },
+	"volumes":     func(p *cleanPlan) *bool { return &p.volumes },
 }
 
 // cleanCategories resolves the category flags the operator NAMED into the set this invocation

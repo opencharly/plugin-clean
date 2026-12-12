@@ -159,3 +159,37 @@ check-clean-cache-roots:
                     done
                     cat "$LOG"
                     echo RETIRED-ROOT-OK
+            - check: >-
+                  the `volumes` category reports the directory the engine forgot, keeps the listed one out of
+                  the report, and removes neither
+              id: cc-volumes-report
+              context: [runtime]
+              timeout: 600s
+              exit_status: 0
+              stdout:
+                contains: VOLUMES-REPORT-OK
+              command:
+                in_container: false
+                command: |
+                    set -eu
+                    # A THROWAWAY podman store: its own graphroot, runroot and runtime dir. With
+                    # transient_store the records live in the runroot, so a second runroot is the
+                    # engine after a reboot: the directories are there, the records are not.
+                    D=$(mktemp -d)
+                    conf() { mkdir -p "$D/graph" "$D/$1-run" "$D/$1-rt"; chmod 700 "$D/$1-rt"
+                      printf '[storage]\ndriver="overlay"\ngraphroot="%s"\nrunroot="%s"\ntransient_store=true\n' "$D/graph" "$D/$1-run" > "$D/$1.conf"
+                      export CONTAINERS_STORAGE_CONF="$D/$1.conf" XDG_RUNTIME_DIR="$D/$1-rt"; }
+                    conf before
+                    podman volume create vol-forgotten >/dev/null
+                    echo marker > "$(podman volume inspect vol-forgotten --format '{{.Mountpoint}}')/marker"
+                    conf after
+                    podman volume create vol-listed >/dev/null
+                    echo "== the binary under test is ${CHARLY_BIN}"
+                    out=$(${CHARLY_BIN} clean --volumes 2>&1); rc=$?
+                    printf '%s\n' "$out" | grep -Ev '^plugin '
+                    echo "== clean --volumes rc=$rc"
+                    printf '%s\n' "$out" | grep -q 'vol-forgotten' || { echo "the forgotten directory is not reported"; exit 1; }
+                    if printf '%s\n' "$out" | grep -q 'vol-listed'; then echo "a listed volume is reported"; exit 1; fi
+                    [ -f "$D/graph/volumes/vol-forgotten/_data/marker" ] || { echo "the report removed data"; exit 1; }
+                    podman volume rm vol-listed >/dev/null
+                    echo VOLUMES-REPORT-OK

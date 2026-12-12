@@ -134,6 +134,11 @@
 			contract: "Remove the builder's intermediate OCI export archives — one per image build, deleted when its bridge into the run engine completes, so only a failed or crashed build leaves one. Declines while any build is live and names any archive a process holds open; runs on a bare run"
 			bare: true
 		},
+		{
+			flag: "volumes"
+			contract: "Report the directories under the engine's volume store that the engine does not list, by name and size. Removes NOTHING: with transient_store the engine forgets its records at reboot while the data stays. Never runs on a bare run"
+			bare: false
+		},
 	]
 }
 

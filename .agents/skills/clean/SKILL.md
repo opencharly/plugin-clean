@@ -73,10 +73,15 @@ charly clean --store      # D-STORE-7: evict the charly image store entries the 
                           # against the AUTHORED budget; REFUSES when a state surface cannot be read
 charly clean --store --dry-run   # the same decision, entry by entry, with the reason for each;
                                  # touches nothing
+charly clean --volumes    # REPORT ONLY: the directories under the engine's volume store that the
+                          # engine does not list, by name and size. It removes nothing: with
+                          # `transient_store = true` the engine forgets its records at reboot
+                          # while the data stays, so such a directory can be a live volume.
+                          # `podman volume create <name>` adopts one with its content
 ```
 
 With **none** of `--images` / `--check` / `--deep` / `--cache` / `--scopes` / `--build-cache` /
-`--exports` / `--store`, the **five** DEFAULT categories run (image-tag + check-run + build-candy +
+`--exports` / `--store` / `--volumes`, the **five** DEFAULT categories run (image-tag + check-run + build-candy +
 scopes + exports);
 naming ANY category flag suppresses that default set and runs only what was named (plus, for
 `--deep`, the scope reap below). `--scopes` IS in the default set because it is itself a category
