@@ -16,14 +16,14 @@ func TestGCCacheStores(t *testing.T) {
 	t.Setenv("CHARLY_CACHE_DIR", root)
 
 	// Two stores: one with a superseded (unreferenced) blob, one fresh.
-	l := cache.OpenNamedLayout("project")
+	l := namedStore(t, "project")
 	if err := l.Put("k", cache.Entry{Payload: []byte("old-large-payload")}); err != nil {
 		t.Fatal(err)
 	}
 	if err := l.Put("k", cache.Entry{Payload: []byte("new")}); err != nil {
 		t.Fatal(err)
 	}
-	if err := cache.OpenNamedLayout("materialized").Put("m", cache.Entry{Payload: []byte("v")}); err != nil {
+	if err := namedStore(t, "materialized").Put("m", cache.Entry{Payload: []byte("v")}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -42,7 +42,7 @@ func TestGCCacheStores(t *testing.T) {
 		t.Fatalf("project store dry-run = %+v, want 1 entry + a reported reclaim", dry[1])
 	}
 	// The store is untouched (the live entry is still there).
-	if _, ok := cache.OpenNamedLayout("project").Get("k"); !ok {
+	if _, ok := namedStore(t, "project").Get("k"); !ok {
 		t.Fatal("dry-run must not remove the live entry")
 	}
 
@@ -54,7 +54,7 @@ func TestGCCacheStores(t *testing.T) {
 	if real[1].Info.RemovedBlobs != dry[1].Info.RemovedBlobs {
 		t.Fatalf("real removed %d blobs, dry-run predicted %d", real[1].Info.RemovedBlobs, dry[1].Info.RemovedBlobs)
 	}
-	if _, ok := cache.OpenNamedLayout("project").Get("k"); !ok {
+	if _, ok := namedStore(t, "project").Get("k"); !ok {
 		t.Fatal("GC must keep the live entry")
 	}
 
@@ -63,4 +63,13 @@ func TestGCCacheStores(t *testing.T) {
 	if got, _, err := gcCacheStores(false); err != nil || len(got) != 0 {
 		t.Fatalf("empty root = %+v, %v; want empty, nil", got, err)
 	}
+}
+
+func namedStore(t *testing.T, name string) *cache.Layout {
+	t.Helper()
+	l, err := cache.OpenNamedLayout(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return l
 }
