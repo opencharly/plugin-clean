@@ -198,8 +198,7 @@ plugin-clean:
         plugin:
             source: github.com/opencharly/plugin-clean/candy/plugin-clean
             providers:
-                - command:clean
-                - verb:retention
+                - subcommand:clean
         plan:
             - # ADE build-context check: a deterministic check that does NOT depend on a live deployment —
               # it mirrors candy/plugin-doctor's doctor-module-present: a trivial build-context

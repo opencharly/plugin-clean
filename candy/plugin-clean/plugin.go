@@ -1,23 +1,13 @@
-// Package clean is the charly plugin OWNING the `charly clean` command — the
-// build-artifact retention/prune surface — AND the SHARED retention
-// ENGINE itself (retention.go: image-tag / build-candy / check-run pruning + the --deep store-wide
-// dangling-image purge + the charly-labeled image-tag inventory). The plugin owns the flag
-// grammar, the category orchestration, the output, AND the engine. What it keeps is the local
-// document's `section.operations.retention` (DESIGN D-STORE-16), read through kit.LocalRetention.
+// Package clean is the charly plugin OWNING the `charly clean` command — the build-artifact
+// retention/prune surface — and the retention ENGINE behind it (retention.go: image-tag / build-candy
+// / check-run pruning, the --deep store-wide dangling-image purge and the charly-labeled image-tag
+// inventory). It serves the `subcommand:clean` key's `run` row (the bidirectional terminal stream,
+// DESIGN §4.2) and answers `describe` with sdk.Meta.
 //
-// Two capabilities: command:clean (the CLI) and verb:retention (the engine, invoked by peer
-// plugins — candy/plugin-box's post-build prune (pruneAfterBuild) and `box list tags` (listImageTags),
-// candy/plugin-check's post-run prune (hostRetention) and candy/plugin-vm's post-build prune
-// (pruneAfterVmBuild) — over InvokeProvider, the SAME peer-dispatch pattern
-// verb:credential/verb:gpu/verb:tunnel use; no core adapter exists). clean is
-// COMPILED-IN (charly.yml compiled_plugins): command:clean's Invoke(OpRun)
-// (provider.go) runs in charly's process and gets the in-proc reverse channel that
-// dispatchInProcCommand threads (Seam A), which `--store` needs to read the user configuration. The
-// out-of-process placement fork/execs the binary → CliMain, which has NO reverse channel, so
-// `--store` refuses there; every other category — the retention ones included, whose local
-// document is a file read — works standalone. NewProvider()/NewMeta()/CliMain are the standard dual-mode
-// command shape (mirror candy/plugin-migrate); NewMeta advertises both words so the compiled-in
-// registry path (registerCompiledPlugin → resolve(class,word) → Invoke) dispatches either.
+// What it keeps is the MACHINE's: its own section of the local document (D-STORE-2, D-STORE-16:
+// `section.operations.retention`), read through the host `get config` row. No peer plugin calls
+// into clean: check-run pruning is this command's work (the operations plugin owns the one `clean:`
+// section, D-STORE-16).
 package clean
 
 import (
@@ -33,28 +23,25 @@ import (
 //go:embed schema/*.cue
 var schemaFS embed.FS
 
-// NewProvider returns the clean provider.
-func NewProvider() pb.ProviderServer { return &provider{} }
-
-// NewMeta advertises command:clean (the CLI, dispatched via dispatchInProcCommand → Invoke(OpRun)
-// with the threaded in-proc reverse channel) and verb:retention (the engine, invoked directly by
-// core adapters / peer plugins — no authored plugin_input, mirroring verb:credential) — together
-// with this plugin's OWN self-contained CUE schema (schema/clean.cue) served over Describe. There
-// is NO schema-less plugin: the schema is the uniform surface every plugin presents.
-func NewMeta() pb.PluginMetaServer {
+// NewMeta returns the shared describe half of this plugin's CharlyServer: its subcommand capability
+// (`subcommand:clean`) and the plugin's CUE schema.
+func NewMeta() *sdk.Meta {
 	return sdk.NewMeta(
-		[]sdk.ProvidedCapability{
-			{Class: "command", Word: "clean"},
-			{Class: "verb", Word: "retention"},
-		},
+		[]sdk.ProvidedCapability{{Class: "subcommand", Word: "clean"}},
 		schemaFS)
 }
 
-// CliMain is the out-of-process CLI entrypoint (only reached when clean is NOT compiled in). Only
-// `--store` needs the reverse channel (the user configuration) and refuses here; every other
-// category runs standalone. The canonical placement is compiled-in (Invoke → provider.go), where
-// the reverse channel is threaded.
-func CliMain(args []string) int {
+// server serves the rows of the `subcommand` role this plugin provides: sdk.Meta answers
+// `describe`, and Run serves the `run` row.
+type server struct{ *sdk.Meta }
+
+// NewServer is the plugin's CharlyServer: the one constructor the per-plugin cmd/serve passes to
+// sdk.Main and a shared charly-lib registry names for this plugin.
+func NewServer() pb.CharlyServer { return server{NewMeta()} }
+
+// CLIMain is the command-mode entry point when the binary is executed directly (not in go-plugin
+// serve mode): it runs the CLI with no host service, so categories that need one refuse loudly.
+func CLIMain(args []string) int {
 	if err := runCleanCLI(context.Background(), nil, args); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1

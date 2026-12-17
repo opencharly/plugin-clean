@@ -668,7 +668,10 @@ func TestClassifierRoutesEachStoreByItsOwnIndex(t *testing.T) {
 
 	t.Run("spec/cache layout", func(t *testing.T) {
 		dir := t.TempDir()
-		l := cache.OpenLayout(dir)
+		l, lerr := cache.OpenLayout(dir)
+		if lerr != nil {
+			t.Fatalf("OpenLayout: %v", lerr)
+		}
 		if err := l.Put("k", cache.Entry{Payload: []byte("payload")}); err != nil {
 			t.Fatalf("Put: %v", err)
 		}

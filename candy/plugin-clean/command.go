@@ -2,6 +2,7 @@ package clean
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -13,20 +14,13 @@ import (
 	"github.com/opencharly/spec/spec"
 )
 
-// command.go — the externalized `charly clean` command. The plugin OWNS the flag grammar, the
-// category orchestration, the output, AND the SHARED retention ENGINE itself (retention.go —
-// image-tag / build-candy / check-run pruning + the --deep store-wide dangling-image purge, also
-// called by `charly box build`, `charly box list tags`, `charly check run` and `charly vm build`
-// via verb:retention, the peer pattern verb:credential/verb:gpu/verb:tunnel use). The engine runs LOCALLY here — no wire hop for the plugin's own CLI.
-// What it keeps is the MACHINE's: the local document's `section.operations.retention` (DESIGN
-// D-STORE-16), read through kit.LocalRetention — a file read, so it needs no reverse channel and
-// works in either placement. No hidden core-command forward.
-//
-// clean is COMPILED-IN (charly.yml compiled_plugins): its Invoke(OpRun) runs in charly's process
-// and gets the in-proc reverse channel (provider_command_external.go dispatchInProcCommand
-// threads it), which the `--store` category needs to read the user configuration. The
-// out-of-process cliMain path has NO reverse channel, so `--store` refuses there; every other
-// category runs standalone.
+// command.go — `charly clean`, the build-artifact retention/prune command. The plugin OWNS the flag
+// grammar, the category orchestration, the output, AND the retention ENGINE itself (retention.go —
+// image-tag / build-candy / check-run pruning and the --deep store-wide dangling-image purge). The
+// engine runs LOCALLY here — no wire hop.
+// What it keeps is the MACHINE's: its own section of the local document (DESIGN D-STORE-2,
+// D-STORE-16: section.operations.retention), read through the host `get config` row by
+// localRetention below (categories that keep nothing never read it).
 //
 // THE CATEGORY SET IS DECLARED IN THE SCHEMA, NOT HERE (categories.go + schema/clean.cue): this file
 // registers one flag per declared row and prints what the plan resolved to. There is no
@@ -119,8 +113,8 @@ func runCleanCLI(ctx context.Context, exec *sdk.Executor, args []string) error {
 	// pay for them:
 	//
 	//   * the retention — only `--images` and `--check` keep a count. It is the local document's
-	//     `section.operations.retention` (kit.LocalRetention), read only for those two, so a
-	//     malformed section never fails a category that keeps nothing.
+	//     `section.operations.retention` (localRetention, the host `get config` row), read only for
+	//     those two, so a malformed section never fails a category that keeps nothing.
 	//   * the container engine — only the categories that touch the container store: `--images`,
 	//     `--deep` and `--invalidate`/`list`. The engine is resolved INSIDE runRetentionOutcome for
 	//     exactly those, so `--cache`, `--check`, `--scopes` and `--build-cache` run on a host whose
@@ -129,7 +123,7 @@ func runCleanCLI(ctx context.Context, exec *sdk.Executor, args []string) error {
 	var retention *spec.Retention
 	if plan.images || plan.check {
 		var rerr error
-		if retention, rerr = kit.LocalRetention(ctx); rerr != nil {
+		if retention, rerr = localRetention(ctx, exec); rerr != nil {
 			return rerr
 		}
 	}
@@ -489,4 +483,29 @@ func exportLines(tag string, o *exportSweepOutcome) []string {
 		lines = append(lines, fmt.Sprintf("exports held: %s (a process holds it open; left alone)\n", p))
 	}
 	return lines
+}
+
+// localRetention reads this plugin's section of the local document through the host `get config`
+// row (D-STORE-2, D-STORE-16) and returns its `operations.retention`: nil means the local document
+// sets none and the default applies.
+func localRetention(ctx context.Context, exec *sdk.Executor) (*spec.Retention, error) {
+	if exec == nil {
+		return nil, fmt.Errorf("the local document's retention section needs the host config row (no host service attached)")
+	}
+	val, err := exec.Get(ctx, spec.StoreKeyWire{Config: &struct{}{}})
+	if err != nil {
+		return nil, fmt.Errorf("read the local document section: %w", err)
+	}
+	if val.Config == nil {
+		return nil, nil
+	}
+	raw, err := json.Marshal(*val.Config)
+	if err != nil {
+		return nil, fmt.Errorf("encode the local document section: %w", err)
+	}
+	var sec spec.OperationsSection
+	if err := json.Unmarshal(raw, &sec); err != nil {
+		return nil, fmt.Errorf("decode section.operations: %w", err)
+	}
+	return sec.Retention, nil
 }

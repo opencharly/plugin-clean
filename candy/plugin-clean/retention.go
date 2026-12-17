@@ -566,7 +566,10 @@ func gcCacheStores(dryRun bool) ([]cacheStoreOutcome, []refusedStore, error) {
 				Reader: st.Reader,
 			})
 		case storeReaderSpecCache:
-			l := cache.OpenLayout(st.Dir)
+			l, lerr := cache.OpenLayout(st.Dir)
+			if lerr != nil {
+				return nil, refused, fmt.Errorf("store %q: %w", st.Name, lerr)
+			}
 			reclaim, gerr := l.GCStats(dryRun)
 			if gerr != nil {
 				return nil, refused, fmt.Errorf("store %q: %w", st.Name, gerr)
