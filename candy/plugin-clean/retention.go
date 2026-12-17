@@ -175,6 +175,12 @@ func runRetentionOutcome(req spec.RetentionRequest, plan cleanPlan, budget store
 	// The `store` category needs the engine too: the container list IS one of its two state
 	// surfaces (D-STORE-7's keep set), so a host whose engine cannot be listed must refuse rather
 	// than sweep against a partial inventory.
+	if plan.store && budget.Bytes <= 0 {
+		// Only `charly clean`'s CLI resolves a ceiling (`command.go`), so reaching here without
+		// one is a wiring defect, not a host condition: refuse rather than sweep against zero,
+		// before the engine is resolved so that diagnosis is the one reported.
+		return retentionOutcome{Reply: spec.RetentionReply{Error: "the store category reached the engine without a resolved ceiling"}}
+	}
 	needsEngine := req.Invalidate != "" || req.List || req.BuildPrune || req.Images || req.Deep || plan.store
 	var engineBin string
 	if needsEngine {
@@ -256,11 +262,6 @@ func runRetentionOutcome(req spec.RetentionRequest, plan cleanPlan, budget store
 		out.DeepSkip = skip
 	}
 	if plan.store {
-		if budget.Bytes <= 0 {
-			// Only `charly clean`'s CLI resolves a ceiling (`command.go`), so reaching here without
-			// one is a wiring defect, not a host condition: refuse rather than sweep against zero.
-			return retentionOutcome{Reply: spec.RetentionReply{Error: "the store category reached the engine without a resolved ceiling"}}
-		}
 		// BEFORE the cache sweep, deliberately: the entry eviction reclaims its own store's blobs
 		// through the shared reclaim, and a `--store --cache` run must not report the registry
 		// twice for one sweep.
