@@ -1,34 +1,30 @@
 # plugin-clean
 
 The `charly clean` build-artifact retention/prune surface for OpenCharly — served
-as a charly `command:clean` plugin (compiled-in), plus the shared retention
-engine as `verb:retention`.
+as the `subcommand:clean` capability of a charly plugin, with the retention engine behind it.
 
 The plugin owns the flag grammar, the category orchestration, the report output,
-AND the retention engine itself (`retention.go`). Peer plugins
-(`candy/plugin-box`'s post-build prune / `box list tags`, `candy/plugin-check`'s
-post-run prune, `candy/plugin-vm`'s post-build prune) reach the engine over `verb:retention`.
+AND the retention engine itself (`retention.go`); no other plugin calls into it.
 
 ## What it provides
 
 | Capability | Surface |
 |---|---|
-| `command:clean` | the `charly clean` CLI — `--dry-run`, `--images`, `--check`, `--deep`, `--cache`, `--scopes`, `--build-cache`, `--store`, `--keep`, `--invalidate` |
-| `verb:retention` | the shared retention engine, invoked by peer plugins |
+| `subcommand:clean` | the `charly clean` CLI — `--dry-run`, `--images`, `--check`, `--deep`, `--cache`, `--scopes`, `--build-cache`, `--exports`, `--store`, `--volumes`, `--keep`, `--invalidate` |
 
 ## The command
 
 - **default** — the charly-labeled dangling-image sweep.
 - **`--images`** — prune images by the retention policy (`retention.image`).
 - **`--check`** — prune `.check` runs (`retention.check_run`).
-- **`--cache`** — the CAS `ArtifactStore` GC, and the disposition of the two RETIRED store roots
-  (`.local/share/charly/images` and `<cache>/images`). The legacy **data-root** image store is
+- **`--cache`** — the CAS `ArtifactStore` GC, and the disposition of the two older store roots
+  (`.local/share/charly/images` and `<cache>/images`). The data-root image store is
   **ingested** into `<cache>/registry` — every entry, verified, before the source tree is removed —
   never deleted, because it holds built images; `--store` then applies D-STORE-7's reference policy
   to the result. The reader for each store is chosen from the
   store's OWN index (storekit entry manifests → storekit, OCI image manifests → `spec/cache`), never
-  from the root it sits under: the image store must never be swept by the image-blind reader
-  (opencharly/plugin-clean#27), and a store that cannot be classified is refused and reported.
+  from the root it sits under: the image store must never be swept by the image-blind reader,
+  and a store that cannot be classified is refused and reported.
 - **`--store`** — `D-STORE-7`: keep the charly image store's entries that the host's charly state
   still references (the container engine's containers and the quadlet units), evict the rest, free
   the blobs no surviving entry reaches, and report the retained size against the AUTHORED budget
@@ -36,19 +32,18 @@ post-run prune, `candy/plugin-vm`'s post-build prune) reach the engine over `ver
   (`~/.config/charly/charly.yml`: `clean: {store_budget: {bytes: …}}`), with the plugin's
   `schema/clean.cue` 32 GiB as the fallback, and the report names which applied. It REFUSES —
   evicting nothing — when a state surface cannot be read, or when the configuration is unreadable,
-  because an unreadable surface is not an empty one. Strictly opt-in, and compiled-in only (the
-  configuration is read over the reverse channel).
+  because an unreadable surface is not an empty one. Strictly opt-in, and needing the user configuration (read
+  through the host `get config` row).
 - **`--scopes`** — reap HUNG transient build scopes: the systemd user scopes
   buildah/podman put a build container into (`runc-buildah-*.scope`). A scope is
   stopped only when it has been active for at least an hour AND no
   `buildah`/`podman` builder process is alive anywhere on the host, so a running
   build is never touched. This is the one category that also runs on a plain
   `charly clean` and with `--deep`: a scope whose builder died keeps spinning
-  forever (one measured live at seven days, 12.27 load on 16 cores) and nothing
+  forever, loading the host, and nothing
   else reaps it — the run metadata that `charly reap-orphans` scans is gone with
   the worktree. Any other explicit category suppresses it.
-- **`--deep`** — the store-wide untagged/dangling-image purge (the CLI-only
-  gap-closing capability). Strictly opt-in; never fires on a plain `charly
+- **`--deep`** — the store-wide untagged/dangling-image purge (a category of the CLI alone). Strictly opt-in; never fires on a plain `charly
   clean`. `--deep --dry-run` reports the would-remove count + an UPPER-BOUND
   reclaimable-bytes figure and touches nothing.
 - **`--invalidate`** — remove stale image TAGS (freeing their exclusively-held
@@ -63,7 +58,7 @@ post-run prune, `candy/plugin-vm`'s post-build prune) reach the engine over `ver
   container-mapped UIDs) is reported by name with the blocking path and left
   exactly as it was, never half-deleted. Strictly opt-in.
 
-The category set itself is declared once, in `candy/plugin-clean/schema/clean.cue`:
+The category set itself is declared once, in `schema/clean.cue`:
 one row per category with its flag, its one-line contract, whether a bare
 `charly clean` runs it, and which categories naming it also runs. The CLI grammar
 and the default set are derived from those rows, so a new category is a row — not
@@ -90,18 +85,15 @@ unlabelled one — an inversion that can delete the newest image.
 
 ## How to use it
 
-Compose the plugin candy in a box's `candy:` list:
-
-```yaml
-- '@github.com/opencharly/plugin-clean/candy/plugin-clean:<tag>'
-```
+A project that lists this plugin in its `plugin:` section runs `charly clean`; no candy
+composition is involved.
 
 ## Layout
 
-- `candy/plugin-clean/` — the plugin module: `plugin.go`, `provider.go`,
-  `command.go`, `categories.go`, `buildcache.go`, `retention.go`,
-  `schema/clean.cue`, `cmd/serve/main.go`.
-- `charly.yml` — the root project manifest (`discover: candy`).
+- `charly.yml` — the plugin candy at the repository root (DESIGN §4.1): `module:`, `provide:`
+  and the `step:` checks, with the `clean` skill node.
+- `plugin.go`, `runrow.go`, `command.go`, `categories.go`, `buildcache.go`, `retention.go`,
+  `schema/clean.cue`, `cmd/serve/main.go` — the Go module `github.com/opencharly/plugin-clean`.
 - `.github/workflows/tag-on-merge.yml` — the CalVer tag at every merge commit.
 
 ## Related

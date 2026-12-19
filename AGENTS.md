@@ -1,39 +1,35 @@
 # AGENTS.md — plugin-clean
 
-Standalone plugin repo owning the externalized `charly clean` command
-(`command:clean`, compiled-in) and the shared retention engine
-(`verb:retention`). The plugin is a Go module at `candy/plugin-clean/` (module
-path `github.com/opencharly/plugin-clean/candy/plugin-clean`); the root
-`charly.yml` only declares `discover: candy` so the repo is a project and its
-candy is scanned.
+Standalone plugin repo owning the `charly clean` command
+(`subcommand:clean`) and the retention engine behind it. The plugin is the Go module
+`github.com/opencharly/plugin-clean` at the repository root, and the root `charly.yml` is
+its plugin candy: `module:`, `provide:` and the `step:` checks (DESIGN §4.1).
 
 Canonical files:
 
-- `candy/plugin-clean/charly.yml` — the `plugin-clean:` candy entity
-  (`plugin:` block, `plan:` checks).
-- `candy/plugin-clean/plugin.go` / `provider.go` — `NewProvider()` /
-  `NewMeta()` / the `Invoke(OpRun)` surface.
-- `candy/plugin-clean/command.go` — the `charly clean` kong CLI tree.
-- `candy/plugin-clean/retention.go` — the shared retention engine.
-- `candy/plugin-clean/schema/clean.cue` — the self-contained plugin schema.
-- `charly.yml` — the root project manifest (`discover: candy`).
+- `charly.yml` — the `plugin-clean:` plugin candy (`module:`, `provide:`, `step:`) and the
+  `clean` skill node.
+- `plugin.go` / `runrow.go` — `NewMeta()` / `NewServer()` and the `run` row.
+- `command.go` — the `charly clean` kong CLI tree.
+- `retention.go` — the retention engine.
+- `schema/clean.cue` — the self-contained plugin schema.
 - `.github/workflows/tag-on-merge.yml` — the CalVer tag at every merge commit.
 - `README.md` — user overview only; never agent guidance.
 
-## Load these skills first (R0)
+## Load these skills first
 
 - `/charly-core:clean` — the `charly clean` reference (the local document's
   `section.operations.retention`, image-tag pruning, `.check` run cleanup). Load before
   changing the categories or the retention engine.
-- `/charly-internals:plugin` — the plugin authoring reference: the `plugin:`
-  block, the `command` + `verb` provider classes, the per-plugin CUE-schema
+- `/charly-internals:plugin` — the plugin authoring reference: the plugin
+  candy (`module:`, `provide:`), the method-table server, the per-plugin CUE-schema
   contract.
 - `/charly-internals:git-workflow` — before any git/PR action.
 
 ## Build / validate / test
 
-- `go build ./...` in `candy/plugin-clean/` — compile the plugin module.
-- `go test ./...` in `candy/plugin-clean/` — the plugin's Go tests (the
+- `go build ./...` at the repo root — compile the plugin module.
+- `go test ./...` at the repo root — the plugin's Go tests (the
   retention engine, the `--cache` CAS GC, the multi-tag/floor cases).
 - `charly box validate` at the repo root — the structural check (the candy +
   `plugin:` block, CUE schema).
@@ -45,11 +41,11 @@ Canonical files:
 
 ## Modify this repo
 
-- Edit the `plugin-clean:` candy entity, the Go source, and `schema/clean.cue`
+- Edit the `plugin-clean:` plugin candy, the Go source, and `schema/clean.cue`
   **together** — the schema is the single source for the plugin's served
   declaration surface.
-- The retention engine is shared: `charly clean` calls it locally, and peer
-  plugins reach it over `verb:retention`. Keep one implementation (R3).
+- The retention engine is this plugin's own: `charly clean` calls it in-package, and no other
+  plugin reaches it. Keep one implementation.
 
 ## Landing
 
