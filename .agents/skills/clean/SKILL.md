@@ -13,7 +13,7 @@ description: |-
 the on-demand counterpart to the auto-pruning that runs after `charly box build`
 and `charly check run`.
 
-`charly clean` is a **compiled-in COMMAND-class plugin** (`candy/plugin-clean`, `command:clean`) that OWNS the command AND the **shared retention ENGINE** — `pruneImagesByRetention`, `pruneCheckRuns`, `pruneBuildCandyDirs`, `invalidateImageTags`, `pruneDeepDanglingImages`, and the charly-labeled image-tag CalVer/label inventory (`candy/plugin-clean/retention.go`), all on sdk-portable primitives (`kit.CalVer`/`kit.ListLocalImages`/`kit.BuildActivityDir`). The plugin owns the flag grammar (`--dry-run` / `--images` / `--check` / `--deep` / `--cache` / `--scopes` / `--build-cache` / `--exports` / `--store` / `--keep` / `--invalidate`) — DERIVED from the declared category set in `schema/clean.cue` — the category orchestration, and the report output. `charly clean`'s own CLI calls the engine LOCALLY (no wire hop, same package). Four peer callers — `charly box build`'s post-build prune and `charly box list tags` (candy/plugin-box), `charly check run`'s post-run prune (candy/plugin-check) and `charly vm build`'s post-build prune (candy/plugin-vm) — reach it via the `verb:retention` capability (a `spec.RetentionRequest` → `spec.RetentionReply` Invoke) over `InvokeProvider`, the SAME peer pattern verb:credential/verb:gpu/verb:tunnel use. Every caller, this CLI included, reads what to keep from the local document's `section.operations.retention` (DESIGN D-STORE-16) through `kit.LocalRetention` — a file read, needing no reverse channel — and passes it as `RetentionRequest.Retention`. clean is **compiled-in** (`charly/charly.yml` `compiled_plugins:`) because `--store` reads the user configuration over the in-proc reverse channel threaded by `dispatchInProcCommand` ("Seam A"); the out-of-process `CliMain` path has no reverse channel, so only `--store` refuses there — the retention categories, list and invalidate run standalone, and `--cache`, `--scopes`, `--build-cache` and `--exports` need neither the retention nor the container engine, so they run there too (and on a host whose podman is broken); `--store` needs BOTH the container engine (one of its state surfaces) and the user configuration, which it reads over the reverse channel — so it requires compiled-in placement, and the out-of-process CLI REFUSES rather than assume the plugin's 32 GiB fallback. The plugin owns the logic and reaches the core-coupled bits over generic seams — no hidden core-command forward, and no plugin-specific command logic in core.
+`charly clean` is served by `plugin-clean` as the `subcommand:clean` capability on the method-table server (`run` row, DESIGN §4.2). The plugin owns the command AND the retention engine behind it — `pruneImagesByRetention`, `pruneCheckRuns`, `pruneBuildCandyDirs`, `invalidateImageTags`, `pruneDeepDanglingImages` and the charly-labeled image-tag CalVer/label inventory (`retention.go`), all on sdk-portable primitives (`kit.CalVer`/`kit.ListLocalImages`/`kit.BuildActivityDir`). It owns the flag grammar (`--dry-run` / `--images` / `--check` / `--deep` / `--cache` / `--scopes` / `--build-cache` / `--exports` / `--store` / `--keep` / `--invalidate`), DERIVED from the declared category set in `schema/clean.cue`, the category orchestration and the report output. What it keeps is the machine's: the retention is read from the local document's `section.operations.retention` (DESIGN D-STORE-16) through the host `get config` row, and no other plugin calls into clean. `--cache`, `--scopes`, `--build-cache` and `--exports` need neither the retention nor the container engine, so they run on a host whose podman is broken; `--store` needs both the container engine and the user configuration, and refuses rather than assume the 32 GiB fallback when either is missing.
 
 Two artifact classes, two policies (operator principle):
 
@@ -89,7 +89,7 @@ flag, and `--deep` and `--cache` and `--build-cache` and `--store` NEVER fire im
 `--store` that is a safety property, not a preference: it is the only category that deletes
 ARTIFACTS.
 **The discipline is DECLARED, not coded.** The category set lives in
-`candy/plugin-clean/schema/clean.cue` (`#CleanPlugin.categories`: one row per category, with its flag
+`schema/clean.cue` (`#CleanPlugin.categories`: one row per category, with its flag
 word, its one-line contract — which is also the flag's help text — `bare:` = runs on an unqualified
 `charly clean`, and `implies:` = the categories naming this one also runs). `cleanCategories`
 (categories.go) derives the run set from those rows: named → runs; a running category also runs the
@@ -396,7 +396,7 @@ the qcow2 build.
 
 ## Implementation
 
-`candy/plugin-clean/` — the command plugin that OWNS `charly clean` AND the shared retention
+the repository root — the command plugin that OWNS `charly clean` AND the shared retention
 ENGINE: `schema/clean.cue` (the DECLARED category set — `#CleanPlugin.categories`, one row per
 category with its flag, contract, `bare:` and `implies:`; the CLI grammar is derived from it),
 `categories.go` (decodes that declaration from the SAME embedded schema `NewMeta` serves, and
@@ -412,28 +412,7 @@ live-build decline, the eviction, the reclaim and the budget verdict, plus `stor
 `store_identity.go` (`classifyStore` — the reader chosen from the store's own index,
 `discoverStores` — the deduped inventory, `sweepStoreBlobs` — the ONE per-store reclaim both
 `--cache` and `--store` call),
-`provider.go` (`Invoke`, dispatching by word — `"clean"` for the CLI, `"retention"` for the
-engine — the compiled-in dispatch surface for both), `plugin.go` (`NewProvider` / `NewMeta`
-advertising `command:clean` + `verb:retention` / `CliMain`), `retention.go` (the relocated
-engine: `pruneImagesByRetention`, `pruneCheckRuns`, `pruneBuildCandyDirs`, `invalidateImageTags`,
-`pruneDeepDanglingImages`, and the `charlyImageTags` inventory — all now in this package,
-importing only `sdk/kit` + `spec/spec`). `--deep` shares its engine with the default
-charly-labeled dangling sweep via `pruneDanglingImages`/`selectDanglingImages`
-(`candy/plugin-clean/retention.go`) parameterized by an `onlyCharly` bool: `pruneDanglingCharlyImages`
-(onlyCharly=true, the default sweep) and `pruneDeepDanglingImages` (onlyCharly=false, `--deep`)
-are both thin wrappers over the ONE shared selection + removal engine (R2 — no duplicated
-listing/removal logic between the two categories). The engine is reached two ways: `charly
-clean`'s own CLI calls `runRetention` in-package (no wire hop); the four OTHER callers —
-plugin-box's post-build prune (`candy/plugin-box/box.go`'s `pruneAfterBuild`) and
-`charly box list tags` (`listImageTags`), plugin-check's post-run prune (`hostRetention`), and
-plugin-vm's post-build prune (`pruneAfterVmBuild`) — reach `verb:retention` over the
-PLUGIN↔PLUGIN `InvokeProvider` peer-dispatch leg (F10).
-Every caller — this CLI, the post-build prune and the post-run prune — reads the retention from
-the local document's `section.operations.retention` through `kit.LocalRetention` (sdk/kit) and
-passes it as `RetentionRequest.Retention`; the engine never reads a document itself, and its reply
-echoes the counts it applied (`RetentionReply.Retention`). The section is typed by CUE
-(`#OperationsSection` / `#Retention` in spec/schema/section.cue, each count a `#Count`), which is
-the one place its range is stated.
+`plugin.go` (`NewMeta` advertising `subcommand:clean`, `NewServer`, `CLIMain`), `runrow.go` (the `run` row: it decodes `config.args`, streams the output as chunks and ends with the exit status), `retention.go` (the engine: `pruneImagesByRetention`, `pruneCheckRuns`, `pruneBuildCandyDirs`, `invalidateImageTags`, `pruneDeepDanglingImages`, and the `charlyImageTags` inventory, importing only `sdk/kit` and `spec/spec`). `--deep` shares its engine with the default charly-labeled dangling sweep through `pruneDanglingImages`/`selectDanglingImages` in `retention.go`, parameterized by an `onlyCharly` bool: `pruneDanglingCharlyImages` (onlyCharly=true, the default sweep) and `pruneDeepDanglingImages` (onlyCharly=false, `--deep`) are thin wrappers over the one selection and removal engine, so the two categories share no duplicated listing or removal logic. `charly clean` calls `runRetention` in-package. Its input is the retention the local document's `section.operations.retention` holds, read through `kit.LocalRetention` and the host `get config` row; the engine never reads a document itself. The section is typed by CUE (`#OperationsSection` / `#Retention` in spec/schema/section.cue, each count a `#Count`), which is the one place its range is stated.
 
 ## Cross-References
 

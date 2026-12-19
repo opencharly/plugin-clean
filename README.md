@@ -1,20 +1,16 @@
 # plugin-clean
 
 The `charly clean` build-artifact retention/prune surface for OpenCharly — served
-as a charly `command:clean` plugin (compiled-in), plus the shared retention
-engine as `verb:retention`.
+as the `subcommand:clean` capability of a charly plugin, with the retention engine behind it.
 
 The plugin owns the flag grammar, the category orchestration, the report output,
-AND the retention engine itself (`retention.go`). Peer plugins
-(`candy/plugin-box`'s post-build prune / `box list tags`, `candy/plugin-check`'s
-post-run prune, `candy/plugin-vm`'s post-build prune) reach the engine over `verb:retention`.
+AND the retention engine itself (`retention.go`); no other plugin calls into it.
 
 ## What it provides
 
 | Capability | Surface |
 |---|---|
-| `command:clean` | the `charly clean` CLI — `--dry-run`, `--images`, `--check`, `--deep`, `--cache`, `--scopes`, `--build-cache`, `--store`, `--keep`, `--invalidate` |
-| `verb:retention` | the shared retention engine, invoked by peer plugins |
+| `subcommand:clean` | the `charly clean` CLI — `--dry-run`, `--images`, `--check`, `--deep`, `--cache`, `--scopes`, `--build-cache`, `--store`, `--keep`, `--invalidate` |
 
 ## The command
 
@@ -36,8 +32,8 @@ post-run prune, `candy/plugin-vm`'s post-build prune) reach the engine over `ver
   (`~/.config/charly/charly.yml`: `clean: {store_budget: {bytes: …}}`), with the plugin's
   `schema/clean.cue` 32 GiB as the fallback, and the report names which applied. It REFUSES —
   evicting nothing — when a state surface cannot be read, or when the configuration is unreadable,
-  because an unreadable surface is not an empty one. Strictly opt-in, and compiled-in only (the
-  configuration is read over the reverse channel).
+  because an unreadable surface is not an empty one. Strictly opt-in, and needing the user configuration (read
+  through the host `get config` row).
 - **`--scopes`** — reap HUNG transient build scopes: the systemd user scopes
   buildah/podman put a build container into (`runc-buildah-*.scope`). A scope is
   stopped only when it has been active for at least an hour AND no
@@ -63,7 +59,7 @@ post-run prune, `candy/plugin-vm`'s post-build prune) reach the engine over `ver
   container-mapped UIDs) is reported by name with the blocking path and left
   exactly as it was, never half-deleted. Strictly opt-in.
 
-The category set itself is declared once, in `candy/plugin-clean/schema/clean.cue`:
+The category set itself is declared once, in `schema/clean.cue`:
 one row per category with its flag, its one-line contract, whether a bare
 `charly clean` runs it, and which categories naming it also runs. The CLI grammar
 and the default set are derived from those rows, so a new category is a row — not
@@ -90,18 +86,15 @@ unlabelled one — an inversion that can delete the newest image.
 
 ## How to use it
 
-Compose the plugin candy in a box's `candy:` list:
-
-```yaml
-- '@github.com/opencharly/plugin-clean/candy/plugin-clean:<tag>'
-```
+A project that lists this plugin in its `plugin:` section runs `charly clean`; no candy
+composition is involved.
 
 ## Layout
 
-- `candy/plugin-clean/` — the plugin module: `plugin.go`, `provider.go`,
-  `command.go`, `categories.go`, `buildcache.go`, `retention.go`,
-  `schema/clean.cue`, `cmd/serve/main.go`.
-- `charly.yml` — the root project manifest (`discover: candy`).
+- `charly.yml` — the plugin candy at the repository root (DESIGN §4.1): `module:`, `provide:`
+  and the `step:` checks, with the `clean` skill node.
+- `plugin.go`, `runrow.go`, `command.go`, `categories.go`, `buildcache.go`, `retention.go`,
+  `schema/clean.cue`, `cmd/serve/main.go` — the Go module `github.com/opencharly/plugin-clean`.
 - `.github/workflows/tag-on-merge.yml` — the CalVer tag at every merge commit.
 
 ## Related

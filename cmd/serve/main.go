@@ -4,7 +4,7 @@
 package main
 
 import (
-	clean "github.com/opencharly/plugin-clean/candy/plugin-clean"
+	clean "github.com/opencharly/plugin-clean"
 	"github.com/opencharly/sdk"
 )
 

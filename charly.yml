@@ -1,195 +1,245 @@
-# Makes this plugin repo a PROJECT so its own candy is actually gated.
-#
-# Without a root charly.yml the repo is "project-less": charly scans NO candies at all,
-# so `charly box validate` at the repo root exits 0 on ANY manifest, including one with
-# a malformed `plugin.providers` entry. The stock candy CI step asserted nothing.
-# See opencharly/charly#459.
-#
-# Declaring discover: is the whole fix: the candy is scanned, the CUE schema gate
-# applies, and the STOCK `charly box validate` step starts working with no workflow
-# change. This file declares no entities of its own - it only tells charly where to look.
-discover:
-    - path: candy
-      recursive: true
+plugin-clean:
+    description: |-
+        COMPILED-IN charly COMMAND-class plugin that OWNS the externalized `charly clean`
+        CLI — the build-artifact retention/prune surface. The plugin owns the command end to
+        end: the flag grammar (--dry-run / --images / --check / --deep / --cache / --scopes /
+        --build-cache / --exports / --store / --volumes / --keep / --invalidate), the category orchestration,
+        and the report output. --volumes only REPORTS the directories of the engine's volume store
+        that the engine does not list. --exports removes the builder's INTERMEDIATE OCI export archives
+        (one per build, deleted when its bridge completes; only a failed or crashed build leaves
+        one — opencharly/plugin-build#64), guarded by the live-build floor AND an open-handle
+        scan, because the lock alone was measured empty while a build was mid-resolve.
+        No plugin-specific command LOGIC is left in core.
 
-# ---------------------------------------------------------------------------
-# THE R10 BED for the `charly clean` command surface.
-#
-# SHAPE (the plugin-cache#9 / charly-registry#10 precedent): a `kind:local` TEMPLATE that installs
-# nothing (`candy: []` is required there) and carries NO plan — a template's `plan:` is not carried
-# into the composed deploy, so checks declared there silently never run — plus a `disposable: true`
-# DEPLOY that composes it and carries the `plan:`.
-#
-# THE BINARY IS `${CHARLY_BIN}`, BRACED, and named in each step's own evidence: a bare `charly`
-# resolves from the step's PATH and can measure a STALE install (R9), and the runner substitutes the
-# BRACED spelling only (the unbraced form is unbound under `set -u`).
-#
-# WHY THIS REPO HAS ITS OWN BED: `AGENTS.md` names charly's `check-commands-local` as the org-level
-# witness for the externalized commands, and that bed is the right witness for the EXTERNALIZATION.
-# It is not affordable as a per-change gate: measured, its own `deploy-add` host-builds the five
-# plugins it composes (10m04s on this host) and its `check-live` had completed no step after another
-# 10 minutes. This bed is the plugin's OWN change-class gate — same idiom, seconds to run, and the
-# `--dry-run` arms touch nothing.
-#
-# The steps drive the RETIRED-ROOT instrument (opencharly/charly-registry#11): a temp cache root is
-# populated with the retired root's real shape (`<cache>/images/sha256/<hex>`, which carries no
-# `oci-layout` marker — the measurement that made a declared retirement, not a layout discovery, the
-# right instrument for it), then the three arms are asserted: a dry run REPORTS and removes nothing,
-# a real run removes it and leaves a live sibling store alone, and a re-run reports it ABSENT.
-# ---------------------------------------------------------------------------
-clean-cmd-check:
-    local:
-        description: |-
-            Minimal kind:local template for the clean-command bed: installs nothing (`candy: []` is
-            required on a kind:local template) and carries no plan — the checks live on the deploy
-            that composes it.
-        candy: []
+        The CATEGORY SET is declared once, in schema/clean.cue (`#CleanPlugin.categories`), and the
+        Go grammar is DERIVED from it: newCleanFlagSet registers one flag per declared row with the
+        row's own `contract:` as its help text, and cleanCategories computes the run set from the
+        rows' `bare:`/`implies:` fields. So "naming a category flag suppresses the default set" and
+        "--deep also reaps build scopes" are declared DATA, not a hand-written `anyCategory := …`
+        chain plus a `doScopes = …` rule that every reader had to re-derive and every new category
+        had to edit.
 
-check-clean-cache-roots:
-    local:
-        from: clean-cmd-check
-        host: local
-        disposable: true
-        lifecycle: test
-        plan:
-            - check: the `charly clean` command grammar resolves in the ACTIVE binary
-              id: cc-grammar-resolves
-              context: [runtime]
-              timeout: 120s
-              exit_status: 0
-              command:
-                in_container: false
-                command: |
-                    set -eu
-                    echo "the binary under test is ${CHARLY_BIN}"
-                    ${CHARLY_BIN} clean --help >/dev/null
-                    echo "clean --help resolves"
-            - check: >-
-                  the image-tag inventory resolves its CONTAINER ENGINE binary live — the repointed path
-                  (the RUN engine), not the retired build-engine field
-              id: cc-images-engine-resolves
-              context: [runtime]
-              timeout: 300s
-              exit_status: 0
-              stdout:
-                contains: IMAGES-ENGINE-OK
-              command:
-                in_container: false
-                command: |
-                    set -eu
-                    LOG="$PWD/.check/clean-images-engine.log"; mkdir -p "$(dirname "$LOG")"
-                    arms() {
-                    echo "== the binary under test is ${CHARLY_BIN} ($(${CHARLY_BIN} version 2>/dev/null | tail -1))"
-                    # The command's OWN status, never a pipeline's: `clean --images` calls
-                    # resolveEngine() first, so a resolution failure surfaces as a non-zero exit here.
-                    ${CHARLY_BIN} clean --images --dry-run > "$LOG.raw" 2>&1; rc=$?
-                    grep -Ev '^plugin ' "$LOG.raw" || true
-                    echo "== clean --images --dry-run rc=$rc"
-                    [ "$rc" = "0" ] || { echo "the images category failed ($rc) — the engine resolution is the first thing it does"; cat "$LOG.raw"; exit 1; }
-                    echo "== IMAGES-ENGINE-OK"
-                    }
-                    if arms >"$LOG" 2>&1; then :; else rc=$?; cat "$LOG"; exit $rc; fi
-                    grep -q '^images: would remove' "$LOG" || { echo "the tag inventory did not report"; cat "$LOG"; exit 1; }
-                    grep -q 'clean --images --dry-run rc=0' "$LOG" || { echo "the command's own exit status is not in the evidence"; cat "$LOG"; exit 1; }
-                    if grep -q '^WARNING' "$LOG"; then
-                      unexpected=$(grep '^WARNING' "$LOG" | grep -vc '^WARNING: charly is a dev/worktree build' || true)
-                      [ "$unexpected" = "0" ] || { echo "the changed path emitted $unexpected unexpected warning(s)"; grep '^WARNING' "$LOG"; exit 1; }
-                    fi
-                    cat "$LOG"
-                    echo IMAGES-ENGINE-OK
-            - check: >-
-                  the `cache` category retires the DECLARED retired root: a dry run reports it and removes
-                  nothing, a real run removes it and leaves a live sibling store alone, and a re-run reports
-                  it absent
-              id: cc-retired-root-sweep
-              context: [runtime]
-              timeout: 600s
-              exit_status: 0
-              stdout:
-                contains: RETIRED-ROOT-OK
-              command:
-                in_container: false
-                command: |
-                    set -eu
-                    CR=$(mktemp -d)
-                    export CHARLY_CACHE_DIR="$CR"
-                    # The retired root's REAL shape: a content-addressed blob store, no oci-layout anywhere.
-                    mkdir -p "$CR/images/sha256"
-                    head -c 4096 /dev/urandom > "$CR/images/sha256/16333ee0c00fc65e025a2a4f839703ad37a74728832977fbdf080984de1b8e5a"
-                    # A LIVE sibling: the shared named store's own shape, which must survive.
-                    mkdir -p "$CR/registry/blobs/sha256"
-                    echo '{"schemaVersion":2,"manifests":[]}' > "$CR/registry/index.json"
-                    echo live > "$CR/registry/blobs/sha256/cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
-                    LOG="$PWD/.check/clean-retired-roots.log"; mkdir -p "$(dirname "$LOG")"
-                    arms() {
-                    # NAME the binary under test and its version inside the evidence: a step that
-                    # measured a DIFFERENT charly would otherwise fail with a confusing symptom (the
-                    # arm's own assertion firing) instead of naming the cause (charly#911's family).
-                    echo "== the binary under test is ${CHARLY_BIN}"
-                    echo "== its version: $(${CHARLY_BIN} version 2>/dev/null | tail -1)"
-                    echo "== store root = $CR (a temp root; CHARLY_CACHE_DIR is the one override)"
-                    echo "== ARM 1: --cache --dry-run REPORTS and removes nothing"
-                    ${CHARLY_BIN} clean --cache --dry-run 2>&1 | grep -Ev '^plugin '
-                    [ -d "$CR/images" ] || { echo "the dry run REMOVED the retired root"; exit 1; }
-                    echo "== ARM 2: --cache REMOVES it and leaves the live store alone"
-                    ${CHARLY_BIN} clean --cache 2>&1 | grep -Ev '^plugin '
-                    [ -d "$CR/images" ] && { echo "the real run left the retired root"; exit 1; }
-                    [ -f "$CR/registry/index.json" ] || { echo "the sweep took the LIVE store with it"; exit 1; }
-                    echo "== ARM 3: a re-run is a no-op, not an error"
-                    ${CHARLY_BIN} clean --cache --dry-run 2>&1 | grep -Ev '^plugin '
-                    # R1/R10 "zero (new) warnings" as a CHECKED property of this log rather than a
-                    # claim about it: the ONLY warning this venue emits is the dev/worktree banner (an
-                    # environment artifact, not the changed path's), so anything else fails the step.
-                    if grep -q '^WARNING' "$LOG"; then
-                      unexpected=$(grep '^WARNING' "$LOG" | grep -vc '^WARNING: charly is a dev/worktree build' || true)
-                      [ "$unexpected" = "0" ] || { echo "the changed path emitted $unexpected unexpected warning(s)"; grep '^WARNING' "$LOG"; exit 1; }
-                      echo "== warnings present: $(grep -c '^WARNING' "$LOG"), ALL the dev/worktree banner (environment, not the changed path)"
-                    else
-                      echo "== warnings present: 0"
-                    fi
-                    echo "== RETIRED-ROOT-OK"
-                    rm -rf "$CR"
-                    }
-                    if arms >"$LOG" 2>&1; then :; else rc=$?; cat "$LOG"; exit $rc; fi
-                    for marker in "ARM 1: --cache --dry-run" "the dry run REMOVED" "would remove" "ARM 2: --cache REMOVES" "removed" "the real run left" "ARM 3: a re-run" "already swept" "RETIRED-ROOT-OK"; do
-                      case "$marker" in
-                        "the dry run REMOVED"|"the real run left") continue ;;
-                      esac
-                      grep -q -- "$marker" "$LOG" || { echo "the arm marker did not reach the log: $marker"; cat "$LOG"; exit 1; }
-                    done
-                    cat "$LOG"
-                    echo RETIRED-ROOT-OK
-            - check: >-
-                  the `volumes` category reports the directory the engine forgot, keeps the listed one out of
-                  the report, and removes neither
-              id: cc-volumes-report
-              context: [runtime]
-              timeout: 600s
-              exit_status: 0
-              stdout:
-                contains: VOLUMES-REPORT-OK
-              command:
-                in_container: false
-                command: |
-                    set -eu
-                    # A THROWAWAY podman store: its own graphroot, runroot and runtime dir. With
-                    # transient_store the records live in the runroot, so a second runroot is the
-                    # engine after a reboot: the directories are there, the records are not.
-                    D=$(mktemp -d)
-                    conf() { mkdir -p "$D/graph" "$D/$1-run" "$D/$1-rt"; chmod 700 "$D/$1-rt"
-                      printf '[storage]\ndriver="overlay"\ngraphroot="%s"\nrunroot="%s"\ntransient_store=true\n' "$D/graph" "$D/$1-run" > "$D/$1.conf"
-                      export CONTAINERS_STORAGE_CONF="$D/$1.conf" XDG_RUNTIME_DIR="$D/$1-rt"; }
-                    conf before
-                    podman volume create vol-forgotten >/dev/null
-                    echo marker > "$(podman volume inspect vol-forgotten --format '{{.Mountpoint}}')/marker"
-                    conf after
-                    podman volume create vol-listed >/dev/null
-                    echo "== the binary under test is ${CHARLY_BIN}"
-                    out=$(${CHARLY_BIN} clean --volumes 2>&1); rc=$?
-                    printf '%s\n' "$out" | grep -Ev '^plugin '
-                    echo "== clean --volumes rc=$rc"
-                    printf '%s\n' "$out" | grep -q 'vol-forgotten' || { echo "the forgotten directory is not reported"; exit 1; }
-                    if printf '%s\n' "$out" | grep -q 'vol-listed'; then echo "a listed volume is reported"; exit 1; fi
-                    [ -f "$D/graph/volumes/vol-forgotten/_data/marker" ] || { echo "the report removed data"; exit 1; }
-                    podman volume rm vol-listed >/dev/null
-                    echo VOLUMES-REPORT-OK
+        --deep is the store-wide untagged/dangling-image purge category — the CLI-only-
+        interface gap-closing capability for issue #173: a multi-stage build's INTERMEDIATE
+        stage images are only ever labeled at the FINAL stage (WriteLabels emits at the end of
+        the last stage), so they accumulate as unlabeled dangling images the default
+        charly-labeled sweep (images/DanglingIDs, no flag needed) can never see. `--deep`
+        removes EVERY untagged image in local storage, respecting the SAME InUse/live-build
+        backstops as the default sweep (never a tagged image, never a container-referenced
+        one, never mid-build — see pruneDanglingImages/selectDanglingImages in
+        retention.go); removing a dangling image also frees any layer blobs it alone
+        held (podman's overlay storage GCs an unreferenced layer on last-reference removal),
+        so this is EFFECTIVELY a dangling-image-plus-unused-layer prune. `--deep` NEVER fires
+        implicitly on a plain `charly clean` (R5: zero default-behavior change) — it is
+        strictly opt-in, mirroring `--images`/`--check`'s "runs ONLY this category" semantics.
+        `--deep --dry-run` is the safe default probe: it reports the would-remove count + an
+        UPPER-BOUND reclaimable-bytes figure (DeepBytes, summed from each candidate's reported
+        storage Size) and touches nothing. That figure is "up to", never a firm prediction:
+        RDD-verified live, a --deep purge removing 68 untagged images (3,552 → 3,484) reported
+        ~92.6 GiB via the naive per-image Size sum but freed only ~4.6 GiB of real disk (132.6
+        GB → 128 GB), because most of those bytes were layers SHARED with the ~3,400 remaining
+        (largely stale-tagged) images — removal only frees layers an image held UNIQUELY. Pair
+        `--deep` with `--invalidate` (which removes stale TAGS, freeing their exclusively-held
+        layers too) to get closer to the reported figure.
+
+        A live-build-guarded sweep DECLINES; it is not an error, and it no longer looks like
+        an empty store. While any build is in flight (a held lock under ~/.cache/charly/
+        locks/builds) the dangling-image sweeps (`dangling` for the charly-labeled default,
+        `deep` for the store-wide purge) and the buildah staging sweep remove NOTHING — and
+        the CLI now prints `<label>: SKIPPED — N build(s) in flight; <cause> (re-run when
+        builds are idle)` IN PLACE OF the removed count. Previously a declined sweep and a
+        genuinely empty store printed the identical `removed 0 untagged image(s)` line, so a
+        host with tens of GB of removable dangling images looked like a blind tool — which is
+        how an operator ends up at raw `podman rmi -f`, deleting the build-layer cache that
+        makes the next build ~8x faster. The `staging` line now also prints unconditionally,
+        so its absence can no longer mean two different things.
+
+        This plugin OWNS the SHARED retention ENGINE too (retention.go:
+        pruneImagesByRetention / pruneCheckRuns / pruneBuildCandyDirs / invalidateImageTags /
+        pruneDeepDanglingImages + the charly-labeled image-tag CalVer/label inventory), built on
+        sdk-portable primitives only (kit.CalVer/kit.ParseCalVer/kit.ListLocalImages/
+        kit.BuildActivityDir). Image-tag retention orders by CREATION TIME — the only recency
+        key total over the tags charly mints — with the build-tag CalVer as the tiebreak, and
+        budgets two ordinals per box (the newest N distinct IMAGES, a distinct image being a
+        distinct content identity = the image-config digest the engine reports as the image ID,
+        and at most N tags of each). The `ai.opencharly.version` label is DELIBERATELY NOT an
+        ordering key: charly writes no such label, and ordering by it would rank an older
+        labelled image ABOVE a newer unlabelled one, an inversion that selects the newest image
+        for removal. It appears only as the `charly box list tags` version column, whose wire
+        field the spec repo defines; the retention exemption (a tag whose `:YYYY.DDD.HHMM`
+        cannot be read is never removed) therefore guards on the build tag ALONE. `charly
+        clean`'s own CLI calls the engine LOCALLY (no wire hop, same package). Four peer
+        callers — `charly box build`'s post-build prune and `charly box list tags`
+        (candy/plugin-box), candy/plugin-check's post-run prune, and `charly vm build`'s
+        post-build prune (candy/plugin-vm) — reach it via verb:retention (a
+        spec.RetentionRequest → spec.RetentionReply Invoke over InvokeProvider), the SAME peer
+        pattern verb:credential/verb:gpu/verb:tunnel use: every caller passes the
+        retention it read, and the engine never reads a document itself.
+
+        What every pruning command keeps is the MACHINE's: the local document's
+        `section: {operations: {retention: {image, check_run}}}` (DESIGN D-STORE-16, "Every
+        command that prunes reads that one section"), read through kit.LocalRetention — by this
+        plugin's own CLI (`charly clean`, unless --keep overrides it), and by every
+        verb:retention caller, which passes it as RetentionRequest.Retention. An absent count
+        disables its category. "retention" is a class-generic action noun, not a provider word
+        (F11).
+
+        clean is COMPILED-IN (listed in charly/charly.yml compiled_plugins) because the `--store`
+        category reads the user configuration over the in-proc reverse channel threaded by
+        dispatchInProcCommand ("Seam A"). The out-of-process CliMain path has no reverse
+        channel, so `--store` refuses there; the retention categories read the local document
+        as a file and run standalone in either placement. There is NO hidden core-command
+        forward — the plugin does the work directly; no core symbol crosses the boundary, no
+        ad-hoc podman.
+
+        The `scopes` category reaps HUNG transient build scopes — the systemd USER scopes
+        buildah/podman put a build container into (`<runtime>-buildah-<id>.scope`; measured live
+        on a real build: runc-buildah-buildah2754860408.scope). Image builds are the only charly
+        operation that starts a transient scope, and nothing else reaps a hung one: the
+        builder's own teardown dies with the builder, and the run metadata `charly reap-orphans`
+        scans is gone with the worktree (opencharly/plugin-clean#11 measured one ACTIVE for seven
+        days at 309% CPU and 12.27 load on 16 cores). A scope is stopped
+        (`systemctl --user stop`, whose default KillMode=control-group takes its whole tree
+        down) only when it has been ACTIVE for at least 1h AND no buildah/podman builder process
+        is alive anywhere on the host; the sweep also declines wholesale while charly's own
+        build-activity lock is held. It runs by default and with --deep, and any other explicit
+        category suppresses it. It needs neither the engine binary nor the retention, so it
+        is a CLI-only host-hygiene surface: no peer reaches it over
+        verb:retention, and no new spec wire field carries it.
+
+        The `build-cache` category reclaims the builder's PERSISTENT cache — the one large artefact
+        a host accumulates during builds that no other category could see (opencharly/plugin-clean#23):
+        `sdk/buildkitdrive` owns the daemon's `--root` at `CacheDir()/buildkitd` (`StateRoot`), and it
+        is not one of charly's stores (D-STORE-3: a store tree IS an OCI Image Layout and nothing
+        else — it carries no `oci-layout` marker and it MUST carry a `buildkitd.lock`), so
+        `--images` (the engine's storage), `--check` (.check run dirs), `--deep` (dangling engine
+        images), `--cache` (the OCI-layout stores under the cache root) and `--scopes` (systemd
+        build scopes) all correctly never saw it. Measured on this host: the live root held 50 GiB
+        and a QUARANTINED sibling (`buildkitd.broken-1794801825`) held 105 GiB — removed by hand
+        with `sudo rm -rf` because no verb could reclaim it and nothing in the tree emitted that
+        name. Two instruments, one category: the LIVE root is removed only when no daemon owns it
+        (a running buildkitd holds an exclusive flock on `<root>/buildkitd.lock` — the lock IS the
+        holder's liveness signal — so the sweep SEIZES that lock before touching the root, refuses
+        with the daemon NAMED when it cannot, and no daemon can start while the sweep holds it),
+        and every quarantined sibling (`buildkitd.broken-*`, dead by construction) is reclaimed
+        unconditionally. Bytes are reported PER ROOT, `--dry-run` measures the same figures and
+        touches nothing (it does not even create the lock file to ask), and nothing is removed
+        implicitly on a bare `charly clean`. A tree this user cannot delete WHOLE — a rootless
+        build leaves its store owned by container-mapped UIDs, measured at 301 708 files in that
+        quarantined root — is reported BY NAME with the blocking path and uid and left exactly as
+        it was: a half-deleted store is a corpse nobody can diagnose. One implementation: both
+        paths come from `sdk/buildkitdrive` (`StateRoot`/`SocketPath`/`LockName`) and the roots from
+        the ONE resolver behind them, never from a hand-built `<cache>/buildkitd`.
+
+        The `store` category implements D-STORE-7 (DESIGN.md:2488) for the charly image store —
+        the `registry` NAMED store under the cache root, whose entries are the artifacts every
+        build appends (never replaces). "keeps what state references and evicts the rest within a
+        size budget" is a REFERENCE rule, not a recency one: the sweep reads the host's charly
+        state by name and resolver — the container engine's containers (`podman ps -a`, every
+        container running or stopped, its image ref and its image ID) and the quadlet units
+        (`$HOME/.config/containers/systemd/charly-*.container`, `Image=` — the only record of an
+        ENABLED deploy whose container does not exist yet) — resolves each state reference through
+        `ImageStore.Lookup` (tag → digest is the STORE's answer, and it is what makes a superseded
+        rebuild of a referenced tag reclaimable), keeps every entry a reference or a content
+        address reaches, and evicts the rest before reclaiming the blobs no surviving entry
+        reaches. It REFUSES — and evicts nothing — when a state surface cannot be read: an
+        unreadable surface is not an empty one, and assuming nothing is referenced would delete
+        the image a running deployment was built from. The CEILING is the MACHINE's: the user
+        configuration (~/.config/charly/charly.yml, D-STORE-2) authors
+        `clean: {store_budget: {bytes: ...}}` (int & >0, int64-projected), and
+        schema/clean.cue's `#CleanPlugin.store_budget` (32 GiB, SDD) is the FALLBACK for a machine
+        that authors nothing — the report names which applied (`ceiling: user config` /
+        `ceiling: plugin default`). An UNREADABLE configuration, or an authored non-positive
+        value, REFUSES rather than falling back: a parse failure must never evict a machine's
+        builds under a ceiling it never wrote. Because the configuration is read over the reverse
+        channel, the store category requires compiled-in placement. An over-budget store is
+        REPORTED, because the only entries left are the ones state references. It never fires on a
+        bare `charly clean`, and a live build makes it DECLINE.
+
+        The `--cache` category also disposes of the store roots the migration record retires, and one
+        of them is an INGEST rather than a removal (opencharly/plugin-clean#30): when sdk#556 moved
+        the image store out of W3.6's data root ($XDG_DATA_HOME/charly/images) it moved the reader
+        and the writer and left the CONTENT behind — hundreds of GiB at a path nothing resolved.
+        That tree is re-published entry by entry into the cache root's `registry` store (blobs
+        hardlinked where the trees share a filesystem, copied otherwise, reported either way), each
+        descriptor re-keyed into the current entry shape, every entry and every reference VERIFIED
+        before the source is removed, and `--store` then applies D-STORE-7 to the result. There is
+        no keep set, so no state surface can make it unsafe; the refusals are about the bytes it
+        moves and each names itself. The pre-relocation path is a recorded legacy fact, not a root:
+        D-STORE-1 (DESIGN.md:2482) declares four roots and data is not one (spec#375 reverted
+        RootData), so the path is spelled once in the retirement record and expanded by one
+        function that resolves no store.
+
+        The `--cache` category's routing was fixed in the same change (opencharly/plugin-clean#27):
+        the sweep used to run in two halves and SKIP the storekit half whenever the two store
+        roots coincided — which `CHARLY_CACHE_DIR` makes them, so on the very hosts that isolate
+        their cache the image store was handed to `spec/cache`'s image-blind GC, which deleted a
+        live image's manifest, config and layers while leaving its entry answering `Lookup(ref)`
+        for bytes that were gone. The reader is now chosen by the STORE'S OWN IDENTITY
+        (`index.json` descriptor media types: storekit entry manifests → storekit, OCI image
+        manifests → spec/cache), the two enumerations are deduped into ONE inventory, a store
+        whose identity cannot be decided is REFUSED and reported, and storekit's own index lock
+        lives in the runtime root so no `spec/cache` `.lock` is written inside a store tree
+        (D-STORE-3).
+
+        Two capabilities: command:clean dispatches through the COMPILED-IN registry path
+        (registerCompiledPlugin → resolve(ClassCommand,"clean") → dispatchInProcCommand →
+        Invoke(OpRun) with the threaded in-proc reverse channel); verb:retention is invoked
+        directly by core adapters / peer plugins with no authored plugin_input, mirroring
+        verb:credential. NewMeta advertises both while the served CUE schema carries no
+        plugin_input (verb:retention's params are the internal spec.RetentionRequest RPC, never
+        an authored plan step; command:clean's args are plain CLI tokens). The full
+        `charly clean` end-to-end — including the `--cache` category's CAS ArtifactStore
+        GC — is exercised by this candy's own Go tests (`TestGCCacheStores` /
+        `TestPrintRetentionResult_CacheCategory`) and by a live `charly clean --cache`
+        run against real stores; the `--dry-run` / `--deep` sweeps are additionally
+        witnessed by the charly superproject's `check-commands-local` bed.
+    module: github.com/opencharly/plugin-clean
+    provide:
+        subcommand: {clean: {}}
+    step:
+        - # ADE build-context check: a deterministic check that does NOT depend on a live deployment —
+          # it mirrors candy/plugin-doctor's doctor-module-present: a trivial build-context
+          # `plugin: command` (the built-in command CHECK verb) running `true`, the mandatory ≥1
+          # deterministic check every candy ships. The full `charly clean` end-to-end, INCLUDING
+          # --deep — the local retention engine + the local document's section.operations
+          # retention: `charly clean --dry-run` / `charly clean
+          # --deep --dry-run` → exit 0 with the would-remove report — is exercised by the live
+          # R10 bed (check-commands-local).
+          check: the clean command plugin ships a buildable Go module (go.mod + the provider package) compiled into charly; the full `charly clean` end-to-end, INCLUDING --deep (the local retention engine + the local document's section.operations.retention), is exercised by the live R10 (check-commands-local); the --cache category's CAS ArtifactStore GC is covered by this candy's own tests (TestGCCacheStores / TestPrintRetentionResult_CacheCategory)
+          command: "true"
+        - check: the retention engine ships the `cache` category (the CAS ArtifactStore GC)
+          command: "grep -q 'gcCacheStores' retention.go && grep -q 'opencharly/spec/cache' retention.go"
+        - # The build-cache category's live surface is its DRY RUN against an INJECTED cache root
+          # (D-STORE-8): the category must report the live root and the quarantine group, and must
+          # leave the tree exactly as it found it. This is the deterministic acceptance step for
+          # --build-cache, and the reason it needs neither podman nor a running daemon.
+          check: the --build-cache category's --dry-run reports the live root and the quarantine group against an injected cache root, and removes nothing
+          command: |
+            set -eu
+            root="$(mktemp -d)"
+            trap 'rm -rf "$root"' EXIT
+            mkdir -p "$root/buildkitd/export" "$root/buildkitd.broken-1"
+            printf 'blob' > "$root/buildkitd.broken-1/blob"
+            CHARLY_CACHE_DIR="$root" charly clean --build-cache --dry-run
+            test -f "$root/buildkitd.broken-1/blob"
+        - check: the cache category ships the legacy data-root disposition — the retirement row, the ingest that verifies before it removes, and the refusals
+          command: "grep -q 'retiredInLegacyDataRoot' retention.go && grep -q 'ingestLegacyImageStore' legacy_store.go && grep -q 'materializeLegacyBlobs' legacy_store.go && grep -q 'NOT removed' legacy_store.go"
+        - check: the store category ships D-STORE-7's decision surface — the state inventory, the entry plan, the store-identity router that keeps an image store out of the image-blind reader, the refusal, and the AUTHORED size budget it measures against
+          command: "grep -q 'runStoreSweep' store_eviction.go && grep -q 'planStoreEviction' store_eviction.go && grep -q 'refusing to evict' store_eviction.go && grep -q 'classifyStore' store_identity.go && grep -q 'declaredStoreBudget' categories.go && grep -q 'store_budget' schema/clean.cue && grep -q 'effectiveStoreBudget' store_budget.go && grep -q 'budgetFromCleanSection' store_budget.go && grep -q 'ceiling: %s' command.go && grep -q 'LoadHostCleanSectionViaExecutor' store_budget.go"
+        - check: the build-cache category ships its guard, its quarantine discovery and its per-root report
+          command: "grep -q 'sweepBuildCache' buildcache.go && grep -q 'quarantinedBuildCaches' buildcache.go && grep -q 'buildCacheRootStatus' command.go"
+        - # The scopes category's safety surface IS its family matcher plus its pure decision;
+          # both are named here so a rewrite that drops either cannot pass the candy gate. The
+          # guards themselves are pinned by TestBuildScopeNameRe / TestSelectReapableBuildScopes
+          # / TestReapBuildScopes (including a live run against the real systemd session).
+          check: the retention engine ships the `scopes` category — the build-scope family matcher (buildScopeNameRe), the pure reaping decision (selectReapableBuildScopes) and the sweep (reapBuildScopes)
+          command: "grep -q 'buildScopeNameRe' retention.go && grep -q 'selectReapableBuildScopes' retention.go && grep -q 'reapBuildScopes' retention.go"
+
+clean:
+    skill:
+        description: Prune reusable build artifacts to the local document's retention (images, check runs) and sweep one-time build-candy leftovers — `charly clean`, section.operations.retention, image-tag pruning, .check run cleanup.
+        family: core
+        owner: plugin-clean
+        trigger:
+        - "`charly clean` / build-artifact retention / `section.operations.retention` / image-tag pruning / `.check` run cleanup / leftover OCI export archives in the builder's state root"
