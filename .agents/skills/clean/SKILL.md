@@ -13,7 +13,7 @@ description: |-
 the on-demand counterpart to the auto-pruning that runs after `charly box build`
 and `charly check run`.
 
-`charly clean` is served by `plugin-clean` as the `subcommand:clean` capability on the method-table server (`run` row, DESIGN §4.2). The plugin owns the command AND the retention engine behind it — `pruneImagesByRetention`, `pruneCheckRuns`, `pruneBuildCandyDirs`, `invalidateImageTags`, `pruneDeepDanglingImages` and the charly-labeled image-tag CalVer/label inventory (`retention.go`), all on sdk-portable primitives (`kit.CalVer`/`kit.ListLocalImages`/`kit.BuildActivityDir`). It owns the flag grammar (`--dry-run` / `--images` / `--check` / `--deep` / `--cache` / `--scopes` / `--build-cache` / `--exports` / `--store` / `--keep` / `--invalidate`), DERIVED from the declared category set in `schema/clean.cue`, the category orchestration and the report output. What it keeps is the machine's: the retention is read from the local document's `section.operations.retention` (DESIGN D-STORE-16) through the host `get config` row, and no other plugin calls into clean. `--cache`, `--scopes`, `--build-cache` and `--exports` need neither the retention nor the container engine, so they run on a host whose podman is broken; `--store` needs both the container engine and the user configuration, and refuses rather than assume the 32 GiB fallback when either is missing.
+`charly clean` is served by `plugin-clean` as the `subcommand:clean` capability on the method-table server (`run` row, DESIGN §4.2). The plugin owns the command AND the retention engine behind it — `pruneImagesByRetention`, `pruneCheckRuns`, `pruneBuildCandyDirs`, `invalidateImageTags`, `pruneDeepDanglingImages` and the charly-labeled image-tag CalVer/label inventory (`retention.go`), all on sdk-portable primitives (`kit.CalVer`/`kit.ListLocalImages`/`kit.BuildActivityDir`). It owns the flag grammar (`--dry-run` / `--images` / `--check` / `--deep` / `--cache` / `--scopes` / `--build-cache` / `--exports` / `--store` / `--volumes` / `--keep` / `--invalidate`), DERIVED from the declared category set in `schema/clean.cue`, the category orchestration and the report output. What it keeps is the machine's: the retention is read from the local document's `section.operations.retention` (DESIGN D-STORE-16) through the host `get config` row, and no other plugin calls into clean. `--cache`, `--scopes`, `--build-cache` and `--exports` need neither the retention nor the container engine, so they run on a host whose podman is broken; `--store` needs both the container engine and the user configuration, and refuses when a state surface or the configuration is unreadable, and uses the plugin's 32 GiB fallback ceiling when the configuration authors none.
 
 Two artifact classes, two policies (operator principle):
 
@@ -95,8 +95,7 @@ word, its one-line contract — which is also the flag's help text — `bare:` =
 (categories.go) derives the run set from those rows: named → runs; a running category also runs the
 ones it `implies:`, transitively; `bare: true` runs when NO category was named. So `--deep` reaps
 build scopes because `deep` declares `implies: ["scopes"]`, and a bare `charly clean` reaps them
-because `scopes` declares `bare: true` — a new category is a row, not an edit to a hand-written
-`anyCategory := …` chain.
+because `scopes` declares `bare: true` — a new category is a row of the declaration.
 `--keep N` overrides both the image and check-run retention counts for the invocation (it does
 not affect `--deep`, which has no keep-N — it purges every untagged image).
 **Category names, from the engine's own header** (`retention.go`): *image-tag / build-candy / check-run
@@ -396,12 +395,11 @@ the qcow2 build.
 
 ## Implementation
 
-the repository root — the command plugin that OWNS `charly clean` AND the shared retention
+The repository root holds the command plugin that OWNS `charly clean` AND the retention
 ENGINE: `schema/clean.cue` (the DECLARED category set — `#CleanPlugin.categories`, one row per
 category with its flag, contract, `bare:` and `implies:`; the CLI grammar is derived from it),
 `categories.go` (decodes that declaration from the SAME embedded schema `NewMeta` serves, and
-resolves it into a `cleanPlan` — the `bare:`/`implies:` discipline as data, no `anyCategory := …`
-chain in Go), `command.go` (the flag grammar registered FROM the declaration, `cleanCategories`,
+resolves it into a `cleanPlan` — the `bare:`/`implies:` discipline as data), `command.go` (the flag grammar registered FROM the declaration, `cleanCategories`,
 and the per-root report),
 `exports.go` (the `--exports` category: the archive/temp name predicate, the live-build floor, and
 the /proc open-handle scan) and `buildcache.go` (the `--build-cache` category: the live root's flock guard, the quarantined-sibling

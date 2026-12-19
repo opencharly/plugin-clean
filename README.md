@@ -10,21 +10,21 @@ AND the retention engine itself (`retention.go`); no other plugin calls into it.
 
 | Capability | Surface |
 |---|---|
-| `subcommand:clean` | the `charly clean` CLI — `--dry-run`, `--images`, `--check`, `--deep`, `--cache`, `--scopes`, `--build-cache`, `--store`, `--keep`, `--invalidate` |
+| `subcommand:clean` | the `charly clean` CLI — `--dry-run`, `--images`, `--check`, `--deep`, `--cache`, `--scopes`, `--build-cache`, `--exports`, `--store`, `--volumes`, `--keep`, `--invalidate` |
 
 ## The command
 
 - **default** — the charly-labeled dangling-image sweep.
 - **`--images`** — prune images by the retention policy (`retention.image`).
 - **`--check`** — prune `.check` runs (`retention.check_run`).
-- **`--cache`** — the CAS `ArtifactStore` GC, and the disposition of the two RETIRED store roots
-  (`.local/share/charly/images` and `<cache>/images`). The legacy **data-root** image store is
+- **`--cache`** — the CAS `ArtifactStore` GC, and the disposition of the two older store roots
+  (`.local/share/charly/images` and `<cache>/images`). The data-root image store is
   **ingested** into `<cache>/registry` — every entry, verified, before the source tree is removed —
   never deleted, because it holds built images; `--store` then applies D-STORE-7's reference policy
   to the result. The reader for each store is chosen from the
   store's OWN index (storekit entry manifests → storekit, OCI image manifests → `spec/cache`), never
-  from the root it sits under: the image store must never be swept by the image-blind reader
-  (opencharly/plugin-clean#27), and a store that cannot be classified is refused and reported.
+  from the root it sits under: the image store must never be swept by the image-blind reader,
+  and a store that cannot be classified is refused and reported.
 - **`--store`** — `D-STORE-7`: keep the charly image store's entries that the host's charly state
   still references (the container engine's containers and the quadlet units), evict the rest, free
   the blobs no surviving entry reaches, and report the retained size against the AUTHORED budget
@@ -40,11 +40,10 @@ AND the retention engine itself (`retention.go`); no other plugin calls into it.
   `buildah`/`podman` builder process is alive anywhere on the host, so a running
   build is never touched. This is the one category that also runs on a plain
   `charly clean` and with `--deep`: a scope whose builder died keeps spinning
-  forever (one measured live at seven days, 12.27 load on 16 cores) and nothing
+  forever, loading the host, and nothing
   else reaps it — the run metadata that `charly reap-orphans` scans is gone with
   the worktree. Any other explicit category suppresses it.
-- **`--deep`** — the store-wide untagged/dangling-image purge (the CLI-only
-  gap-closing capability). Strictly opt-in; never fires on a plain `charly
+- **`--deep`** — the store-wide untagged/dangling-image purge (a category of the CLI alone). Strictly opt-in; never fires on a plain `charly
   clean`. `--deep --dry-run` reports the would-remove count + an UPPER-BOUND
   reclaimable-bytes figure and touches nothing.
 - **`--invalidate`** — remove stale image TAGS (freeing their exclusively-held

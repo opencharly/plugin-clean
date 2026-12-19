@@ -1,6 +1,6 @@
 # AGENTS.md — plugin-clean
 
-Standalone plugin repo owning the externalized `charly clean` command
+Standalone plugin repo owning the `charly clean` command
 (`subcommand:clean`) and the retention engine behind it. The plugin is the Go module
 `github.com/opencharly/plugin-clean` at the repository root, and the root `charly.yml` is
 its plugin candy: `module:`, `provide:` and the `step:` checks (DESIGN §4.1).
@@ -16,7 +16,7 @@ Canonical files:
 - `.github/workflows/tag-on-merge.yml` — the CalVer tag at every merge commit.
 - `README.md` — user overview only; never agent guidance.
 
-## Load these skills first (R0)
+## Load these skills first
 
 - `/charly-core:clean` — the `charly clean` reference (the local document's
   `section.operations.retention`, image-tag pruning, `.check` run cleanup). Load before
@@ -45,7 +45,7 @@ Canonical files:
   **together** — the schema is the single source for the plugin's served
   declaration surface.
 - The retention engine is this plugin's own: `charly clean` calls it in-package, and no other
-  plugin reaches it. Keep one implementation (R3).
+  plugin reaches it. Keep one implementation.
 
 ## Landing
 
